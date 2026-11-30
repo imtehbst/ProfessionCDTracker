@@ -160,11 +160,13 @@ btn:SetHighlightTexture("Interface/Minimap/UI-Minimap-ZoomButton-Highlight")
 local bg = btn:CreateTexture(nil, "BACKGROUND")
 -- the ring texture sits in the top-left of its canvas, so bg/icon use the usual
 -- minimap-button offsets (as LibDBIcon does) instead of CENTER
-bg:SetTexture("Interface/Minimap/UI-Minimap-Background"); bg:SetSize(20, 20); bg:SetPoint("TOPLEFT", 7, -5)
+-- ring centre measured from an in-game screenshot (1.11 sat ~3 px left, ~2 px high)
+local RX, RY = 18.5, -16.5
+bg:SetTexture("Interface/Minimap/UI-Minimap-Background"); bg:SetSize(24, 24); bg:SetPoint("CENTER", btn, "TOPLEFT", RX, RY)
 local icon = btn:CreateTexture(nil, "ARTWORK")
 -- shark.tga is centred between the eyes, so the face sits in the middle of the ring;
 -- the round mask tucks the fin/hood edges under the ring
-icon:SetSize(24, 24); icon:SetPoint("TOPLEFT", 3.5, -2.5)
+icon:SetSize(24, 24); icon:SetPoint("CENTER", btn, "TOPLEFT", RX, RY)
 if icon.SetMask then pcall(icon.SetMask, icon, "Interface/CharacterFrame/TempPortraitAlphaMask") end
 icon:SetTexture("Interface/AddOns/ProfessionCDTracker/shark") -- the Grumpy Shark (shark.tga, 64x64)
 local border = btn:CreateTexture(nil, "OVERLAY")
