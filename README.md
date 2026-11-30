@@ -20,6 +20,16 @@ Everyone in your guild with the addon shares what they know over hidden addon me
 - Your **second account** works the same way. Put a character from it in the guild and its alts show up on your main.
 - Messages are only sent out of combat and outside dungeons/raids, one per second. Anything new waits until you're out.
 
+## Two WoW accounts on one PC
+
+WoW keeps addon data per account, so your characters on one account can't see the other account's cooldowns (guild sync covers this only while both are online). `tools/merge_accounts.py` copies the cooldowns between every account on the PC, keeping the newest end time, and leaves each account's window/button settings alone. It never writes while `Wow.exe` is running, because WoW rewrites these files when you log out; the other account sees the change the next time WoW starts.
+
+```
+pythonw tools/merge_accounts.py "D:\World of Warcraft\_forever_\WTF"
+```
+
+Run it after you quit WoW, or let Windows run it every few minutes (it does nothing while the game is open). The previous file is kept as `ProfessionCDTracker.lua.bak`.
+
 ## Commands
 
 - `/profcd` (or `/mooncd`) opens or closes the window. Drag the window by its title bar to move it.
@@ -38,4 +48,4 @@ Download the ZIP, then copy `ProfessionCDTracker.lua`, `ProfessionCDTracker.toc`
 
 ## Self-check
 
-`python tests/test_sync.py` (needs `pip install lupa`) loads the addon in fake WoW clients and checks recording, guild sync, hello replies and forget.
+`python tests/test_sync.py` (needs `pip install lupa`) loads the addon in fake WoW clients and checks recording, guild sync, hello replies and forget. `python tests/test_merge.py` checks the account merge on a fake WTF folder.
