@@ -9,7 +9,11 @@ local DEFAULT_CD = { Mooncloth = 4 * 86400, ["Dedicated Study"] = 23 * 3600 }
 local NO_CD = { ["Transmute: Elemental Fire"] = true }
 local PREFIX = "ProfCD"
 local MAX_AGE = 30 * 86400     -- entries READY for longer than this are dropped
-local me -- "Name-Realm" as addon messages name the sender (set at login)
+-- Characters are keyed by name alone: Forever's realm name is sometimes blank, which
+-- made the same character show twice ("Sy-" and "Sy").
+-- shortcut: two guildies with the same name on different realms would share a row; key by realm again if that ever happens.
+local function Short(name) return name and name:match("^[^-]+") end
+local me -- this character's name (set at login)
 local db -- ProfessionCDTrackerDB
 local queue, queued = {}, {}   -- entries waiting to be sent to the guild
 
@@ -146,14 +150,14 @@ local function Unqueue(key)
 end
 
 local function Receive(text, sender)
-  if sender == me then return end
+  if Short(sender) == me then return end
   if text == "H" then
     -- answer a hello after a random pause so a whole guild doesn't reply at once
     C_Timer.After(1 + math.random() * 4, function() QueueAll(false) end)
     return
   end
   local char, name, left = text:match("^D;([^;]+);([^;]+);(%-?%d+)$")
-  left = tonumber(left)
+  left, char = tonumber(left), Short(char)
   if not left or db.mine[char] or db.ignore[char] or left < -MAX_AGE then return end
   -- time left, not a clock time: each PC's clock can be a little off
   local ready = time() + left
@@ -204,10 +208,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   if event == "CHAT_MSG_ADDON" then
     if db and a1 == PREFIX and a3 == "GUILD" then Receive(a2, a4) end
   elseif event == "PLAYER_LOGIN" then
-    -- the realm name can come back blank at login; then key by name alone
-    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
-    if not realm or realm == "" then realm = (GetRealmName() or ""):gsub("[%s%-]", "") end
-    me = UnitName("player") .. (realm ~= "" and "-" .. realm or "")
+    me = UnitName("player")
     ProfessionCDTrackerDB = ProfessionCDTrackerDB or {}
     db = ProfessionCDTrackerDB
     db.chars = db.chars or {}
@@ -215,6 +216,22 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     db.ignore = db.ignore or {}
     db.ids.Mooncloth = MOONCLOTH
     db.mine = db.mine or {}
+    -- 1.3/1.4 saved "Name-Realm" or "Name-": merge into plain names, keeping the later end time
+    for _, t in ipairs({ db.chars, db.mine, db.ignore }) do
+      for _, key in ipairs(Sorted(t)) do -- a copy of the keys: we add keys while looping
+        local short = Short(key)
+        if short ~= key then
+          if t == db.chars then
+            local into = t[short] or {}
+            for name, ready in pairs(t[key]) do into[name] = math.max(into[name] or 0, ready) end
+            t[short] = into
+          else
+            t[short] = t[short] or t[key]
+          end
+          t[key] = nil
+        end
+      end
+    end
     for _, cds in pairs(db.chars) do -- drop long-stale entries so gossip doesn't grow forever
       for name, ready in pairs(cds) do if ready < time() - MAX_AGE then cds[name] = nil end end
     end
@@ -256,7 +273,7 @@ SlashCmdList.PROFCD = function(msg)
   local cmd, arg = msg:match("^(%S*)%s*(.-)$")
   if cmd == "forget" and arg ~= "" then
     for char in pairs(db.chars) do
-      if char:lower() == arg:lower() or char:lower():match("^(.-)%-") == arg:lower() then
+      if char:lower() == arg:lower() then
         db.chars[char] = nil
         db.mine[char] = nil
         db.ignore[char] = true -- so guildies passing it on don't bring it back

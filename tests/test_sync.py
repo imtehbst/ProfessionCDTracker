@@ -73,8 +73,17 @@ def deliver(src, dst, sender):
 
 # --- A logs in with Mooncloth already on cooldown: picked up at login
 A = client("Styles", 'CD = { [18560] = { 500, 100000 } }')
-assert A.eval('ProfessionCDTrackerDB.chars["Styles-WildGrowth"].Mooncloth') == 1100000
-assert A.eval('ProfessionCDTrackerDB.mine["Styles-WildGrowth"]') is True
+assert A.eval('ProfessionCDTrackerDB.chars["Styles"].Mooncloth') == 1100000
+assert A.eval('ProfessionCDTrackerDB.mine["Styles"]') is True
+
+# --- duplicate rows seen in game: 1.3 saved "Sy-", 1.4 saved "Sy"; they merge into one "Sy"
+D = client("Sy", 'ProfessionCDTrackerDB = { chars = { ["Sy-"] = { Mooncloth = 1300000 }, ["Sy"] = { Mooncloth = 1200000, ["Dedicated Study"] = 1080000 }, ["Pal-WildGrowth"] = { Mooncloth = 1010000 } }, mine = { ["Sy-"] = true, ["Sy"] = true }, ignore = { ["Gone-WildGrowth"] = true } }')
+assert D.eval('ProfessionCDTrackerDB.chars["Sy-"]') is None
+assert D.eval('ProfessionCDTrackerDB.chars["Sy"].Mooncloth') == 1300000
+assert D.eval('ProfessionCDTrackerDB.chars["Sy"]["Dedicated Study"]') == 1080000
+assert D.eval('ProfessionCDTrackerDB.chars["Pal"].Mooncloth') == 1010000
+assert D.eval('ProfessionCDTrackerDB.mine["Sy"]') is True and D.eval('ProfessionCDTrackerDB.ignore["Gone"]') is True
+assert D.eval("fontstring.text").count("Sy") == 1, D.eval("fontstring.text")
 
 # the window shows its heading and A's cooldown
 assert "Profession cooldowns" in A.eval("fontstring.text") and "Mooncloth" in A.eval("fontstring.text")
@@ -104,8 +113,8 @@ deliver(B, A, "Guildie-WildGrowth")
 # A pumps its queue: B learns A's Mooncloth as a guild entry with the same end time
 A.execute("pump()")
 deliver(A, B, "Styles-WildGrowth")
-assert B.eval('ProfessionCDTrackerDB.chars["Styles-WildGrowth"].Mooncloth') == 1100000
-assert not B.eval('ProfessionCDTrackerDB.mine["Styles-WildGrowth"]')
+assert B.eval('ProfessionCDTrackerDB.chars["Styles"].Mooncloth') == 1100000
+assert not B.eval('ProfessionCDTrackerDB.mine["Styles"]')
 text = B.eval("frame and nil") or B.eval("nil")
 
 # --- A casts a transmute: recorded by name, ID remembered, sent to the guild
@@ -113,18 +122,18 @@ A.execute("CD[17187] = { CLOCK, 86400 }")
 A.execute('fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 17187)')
 A.execute("runTimers()")
 assert A.eval('ProfessionCDTrackerDB.ids["Transmute: Arcanite"]') == 17187
-assert A.eval('ProfessionCDTrackerDB.chars["Styles-WildGrowth"]["Transmute: Arcanite"]') == 1000000 + 86400
+assert A.eval('ProfessionCDTrackerDB.chars["Styles"]["Transmute: Arcanite"]') == 1000000 + 86400
 A.execute("pump()")
 deliver(A, B, "Styles-WildGrowth")
-assert B.eval('ProfessionCDTrackerDB.chars["Styles-WildGrowth"]["Transmute: Arcanite"]') == 1000000 + 86400
+assert B.eval('ProfessionCDTrackerDB.chars["Styles"]["Transmute: Arcanite"]') == 1000000 + 86400
 
 # Dedicated Study with no cooldown reported falls back to 23 h
 A.execute('fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 999)'); A.execute("runTimers()")
-assert A.eval('ProfessionCDTrackerDB.chars["Styles-WildGrowth"]["Dedicated Study"]') == 1000000 + 23 * 3600
+assert A.eval('ProfessionCDTrackerDB.chars["Styles"]["Dedicated Study"]') == 1000000 + 23 * 3600
 
 # Salt Shaker item cooldown is picked up on BAG_UPDATE_COOLDOWN
 A.execute("ITEMCD[15846] = { CLOCK, 3 * 86400 }"); A.execute('fire("BAG_UPDATE_COOLDOWN")')
-assert A.eval('ProfessionCDTrackerDB.chars["Styles-WildGrowth"]["Salt Shaker"]') == 1000000 + 3 * 86400
+assert A.eval('ProfessionCDTrackerDB.chars["Styles"]["Salt Shaker"]') == 1000000 + 3 * 86400
 
 # --- C logs in later with nothing: B (who has A's data) answers C's hello for A
 C = client("Late")
@@ -132,18 +141,18 @@ C.execute("runTimers()")
 deliver(C, B, "Late-WildGrowth")      # hello reaches B
 B.execute("runTimers(); pump()")
 deliver(B, C, "Guildie-WildGrowth")
-assert C.eval('ProfessionCDTrackerDB.chars["Styles-WildGrowth"].Mooncloth') == 1100000
+assert C.eval('ProfessionCDTrackerDB.chars["Styles"].Mooncloth') == 1100000
 
 # a guildie can't overwrite your own characters
-B.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Styles-WildGrowth;Mooncloth;5", "GUILD", "Guildie-WildGrowth")
-A.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Styles-WildGrowth;Mooncloth;5", "GUILD", "Guildie-WildGrowth")
-assert A.eval('ProfessionCDTrackerDB.chars["Styles-WildGrowth"].Mooncloth') == 1100000
+B.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Styles;Mooncloth;5", "GUILD", "Guildie-WildGrowth")
+A.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Styles;Mooncloth;5", "GUILD", "Guildie-WildGrowth")
+assert A.eval('ProfessionCDTrackerDB.chars["Styles"].Mooncloth') == 1100000
 
 # --- forget: removed and not brought back by gossip
 C.execute('SlashCmdList.PROFCD("forget styles")')
-assert C.eval('ProfessionCDTrackerDB.chars["Styles-WildGrowth"]') is None
-C.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Styles-WildGrowth;Mooncloth;500", "GUILD", "Guildie-WildGrowth")
-assert C.eval('ProfessionCDTrackerDB.chars["Styles-WildGrowth"]') is None
+assert C.eval('ProfessionCDTrackerDB.chars["Styles"]') is None
+C.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Styles;Mooncloth;500", "GUILD", "Guildie-WildGrowth")
+assert C.eval('ProfessionCDTrackerDB.chars["Styles"]') is None
 
 # nothing is sent in combat
 A.execute("InCombatLockdown = function() return true end; outbox = {}")
