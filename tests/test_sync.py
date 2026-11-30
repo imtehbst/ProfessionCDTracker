@@ -92,7 +92,7 @@ assert D.eval('ProfessionCDTrackerDB.mine["Sy"]') is True and D.eval('Profession
 assert D.eval("fontstring.text").count("Sy") == 1, D.eval("fontstring.text")
 
 # the window shows its heading and A's cooldown
-assert "This account" in A.eval("fontstring.text") and "Mooncloth" in A.eval("fontstring.text")
+assert "My characters" in A.eval("fontstring.text") and "Mooncloth" in A.eval("fontstring.text")
 assert A.eval('UISpecialFrames[1]') == "ProfessionCDTrackerFrame"  # Esc closes the window
 # hovering the minimap button lists the same cooldowns in the tooltip
 A.execute('frames.ProfessionCDTrackerMinimapButton._OnEnter(frames.ProfessionCDTrackerMinimapButton)')
@@ -180,6 +180,24 @@ A.execute('frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDT
 assert not A.eval('ProfessionCDTrackerDB.pinned') and A.eval('frames.ProfessionCDTrackerBox.shown') is False
 P = client("Pinner", 'ProfessionCDTrackerDB = { pinned = true }')
 assert P.eval('frames.ProfessionCDTrackerBox.shown') is True
+
+# --- /profcd add: an alt on another account goes in My characters, filled by guild sync
+H = client("Hunter")
+H.execute('SlashCmdList.PROFCD("add sy")')
+assert H.eval('ProfessionCDTrackerDB.linked.Sy') is True
+assert "waiting for guild sync" in H.eval('fontstrings[1].text')
+H.execute('outbox = {}')
+H.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Sy;Mooncloth;3600", "GUILD", "Sy-WildGrowth")
+H.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Pal;Mooncloth;7200", "GUILD", "Pal-WildGrowth")
+assert H.eval('ProfessionCDTrackerDB.chars.Sy.Mooncloth') == 1000000 + 3600
+win, box = H.eval('fontstrings[1].text'), H.eval('fontstrings[2].text')
+assert win.index("My characters") < win.index("Sy") < win.index("Guild") < win.index("Pal"), win
+assert "Sy" in box and "Pal" not in box and "Guild" not in box, box  # box: My characters only
+H.execute('SlashCmdList.PROFCD("remove Sy")')
+assert not H.eval('ProfessionCDTrackerDB.linked.Sy')
+assert H.eval('fontstrings[1].text').index("Guild") < H.eval('fontstrings[1].text').index("Sy")
+H.execute('SlashCmdList.PROFCD("add Hunter")')  # own character: refused, not linked
+assert not H.eval('ProfessionCDTrackerDB.linked.Hunter')
 
 # login chat message lists only this account's ready cooldowns, not guildies'
 L = client("Me", 'ProfessionCDTrackerDB = { chars = { Me = { Mooncloth = 10 }, Pal = { Mooncloth = 10 } }, mine = { Me = true } }')

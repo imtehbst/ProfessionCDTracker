@@ -93,24 +93,33 @@ local function Sorted(t)
   return keys
 end
 
--- The list as text lines; used by the window and the minimap button's tooltip
-local function Lines()
+-- "My characters" = this account's plus the ones added with /profcd add (e.g. alts on
+-- another account; their cooldowns arrive by guild sync)
+local function IsMine(char) return db.mine[char] or db.linked[char] end
+
+-- The list as text lines; used by the window, the tooltip and (onlyMine) the always-on box
+local function Lines(onlyMine)
   local now = time()
   local lines = {}
   local function Section(title, mine)
+    local names = {}
+    for char in pairs(db.chars) do names[char] = true end
+    if mine then for char in pairs(db.linked) do names[char] = true end end
     local first = true
-    for _, char in ipairs(Sorted(db.chars)) do
-      if (db.mine[char] or false) == mine and next(db.chars[char]) then
+    for _, char in ipairs(Sorted(names)) do
+      local cds = db.chars[char] or {}
+      if (IsMine(char) and true or false) == mine and (next(cds) or db.linked[char]) then
         if first then lines[#lines + 1] = "|cff999999" .. title .. "|r"; first = false end
         lines[#lines + 1] = "|cffffd100" .. char:match("^[^-]+") .. "|r"
-        for _, name in ipairs(Sorted(db.chars[char])) do
-          lines[#lines + 1] = "   " .. Label(name) .. ":  " .. Fmt(db.chars[char][name] - now)
+        for _, name in ipairs(Sorted(cds)) do
+          lines[#lines + 1] = "   " .. Label(name) .. ":  " .. Fmt(cds[name] - now)
         end
+        if not next(cds) then lines[#lines + 1] = "   |cff999999waiting for guild sync|r" end
       end
     end
   end
-  Section("This account", true)
-  Section("Guild", false)
+  Section("My characters", true)
+  if not onlyMine then Section("Guild", false) end
   if #lines == 0 then lines[1] = "|cff999999No cooldown seen yet|r" end
   return lines
 end
@@ -121,7 +130,8 @@ local function Show(str)
   f:SetSize(math.max(220, text:GetStringWidth() + 28), text:GetStringHeight() + TOP + 14)
 end
 
--- Optional always-on box (the original look): see-through, draggable, remembered across logins.
+-- Optional always-on box (the original look): only My characters, so guildies don't crowd the screen.
+-- Draggable, remembered across logins.
 -- Right-click the minimap button or /profcd pin turns it on/off.
 -- Just text, no background or border (user asked); the text's shadow keeps it readable.
 local box = CreateFrame("Frame", "ProfessionCDTrackerBox", UIParent)
@@ -136,11 +146,14 @@ local boxText = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 boxText:SetPoint("TOPLEFT", 8, -8); boxText:SetJustifyH("LEFT")
 
 -- A Lua error shows in the window instead of a blank one (WoW hides errors by default)
+local function Text(onlyMine)
+  local ok, lines = pcall(Lines, onlyMine)
+  return ok and table.concat(lines, "\n") or ("|cffff4040ProfCD error:|r\n" .. tostring(lines))
+end
+
 local function Refresh()
-  local ok, lines = pcall(Lines)
-  local str = ok and table.concat(lines, "\n") or ("|cffff4040ProfCD error:|r\n" .. tostring(lines))
-  Show(str)
-  boxText:SetText("|cffd0a0ffProfession cooldowns|r\n" .. str)
+  Show(Text(false))
+  boxText:SetText("|cffd0a0ffProfession cooldowns|r\n" .. Text(true))
   box:SetSize(math.max(140, boxText:GetStringWidth() + 16), boxText:GetStringHeight() + 16)
 end
 
@@ -305,6 +318,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     db.ignore = db.ignore or {}
     db.ids.Mooncloth = MOONCLOTH
     db.mine = db.mine or {}
+    db.linked = db.linked or {}
     -- 1.3/1.4 saved "Name-Realm" or "Name-": merge into plain names, keeping the later end time
     for _, t in ipairs({ db.chars, db.mine, db.ignore }) do
       for _, key in ipairs(Sorted(t)) do -- a copy of the keys: we add keys while looping
@@ -338,9 +352,9 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
       QueueAll(true)
       if IsInGuild() and not InCombatLockdown() and not IsInInstance() then Send("H") end
     end)
-    local ready = {} -- login message: this account's characters only
+    local ready = {} -- login message: My characters only
     for _, char in ipairs(Sorted(db.chars)) do
-      for _, name in ipairs(db.mine[char] and Sorted(db.chars[char]) or {}) do
+      for _, name in ipairs(IsMine(char) and Sorted(db.chars[char]) or {}) do
         if db.chars[char][name] <= time() then ready[#ready + 1] = char:match("^[^-]+") .. " " .. Label(name) end
       end
     end
@@ -363,11 +377,28 @@ SLASH_PROFCD1 = "/profcd"
 SLASH_PROFCD2 = "/mooncd"
 SlashCmdList.PROFCD = function(msg)
   local cmd, arg = msg:match("^(%S*)%s*(.-)$")
-  if cmd == "forget" and arg ~= "" then
+  cmd = cmd:lower()
+  if (cmd == "add" or cmd == "remove") and arg ~= "" then
+    -- use the saved spelling if we know the character, else "Name" capitalised like WoW does
+    local key = arg:sub(1, 1):upper() .. arg:sub(2):lower()
+    for char in pairs(db.chars) do if char:lower() == arg:lower() then key = char end end
+    if cmd == "add" then
+      if db.mine[key] or key:lower() == me:lower() then print("|cffd0a0ffProfCD:|r " .. key .. " is already on this account") return end
+      db.linked[key] = true
+      db.ignore[key] = nil
+      print("|cffd0a0ffProfCD:|r added " .. key .. " to My characters; cooldowns arrive by guild sync")
+      if not db.chars[key] and IsInGuild() then Send("H") end -- ask now instead of at next login
+    else
+      db.linked[key] = nil
+      print("|cffd0a0ffProfCD:|r removed " .. key .. " from My characters")
+    end
+    Refresh()
+  elseif cmd == "forget" and arg ~= "" then
     for char in pairs(db.chars) do
       if char:lower() == arg:lower() then
         db.chars[char] = nil
         db.mine[char] = nil
+        db.linked[char] = nil
         db.ignore[char] = true -- so guildies passing it on don't bring it back
         print("|cffd0a0ffProfCD:|r forgot " .. char)
       end
@@ -386,7 +417,7 @@ SlashCmdList.PROFCD = function(msg)
     db.hideButton = not db.hideButton or nil
     btn:SetShown(not db.hideButton)
   elseif cmd == "help" then
-    print("|cffd0a0ffProfCD:|r /profcd = open/close, /profcd sync = ask the guild again, /profcd forget <name>, /profcd pin = always-on box on/off, /profcd minimap = hide/show the minimap button, /profcd reset = move window, box + button back")
+    print("|cffd0a0ffProfCD:|r /profcd = open/close, /profcd add <name> / remove <name> = put a character (e.g. an alt on another account) in My characters, /profcd sync = ask the guild again, /profcd forget <name>, /profcd pin = always-on box on/off, /profcd minimap = hide/show the minimap button, /profcd reset = move window, box + button back")
   else
     if f:IsShown() then f:Hide() else Refresh(); f:Show() end
   end
