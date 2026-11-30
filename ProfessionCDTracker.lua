@@ -1,5 +1,5 @@
 -- ProfessionCDTracker: remembers when each character's profession cooldowns end (account-wide)
--- and lists them all in one small movable window. /profcd (or /mooncd) toggles it.
+-- and lists them on a minimap button's tooltip and in a window. /profcd (or /mooncd) opens it.
 -- Tracks Mooncloth, the Salt Shaker, Dedicated Study (Legacy talent) and every transmute.
 -- Guild sync: everyone with the addon passes on every cooldown they know (newest wins),
 -- so guildies, and your other account's characters, show up even after they log off.
@@ -17,19 +17,30 @@ local me -- this character's name (set at login)
 local db -- ProfessionCDTrackerDB
 local queue, queued = {}, {}   -- entries waiting to be sent to the guild
 
-local f = CreateFrame("Frame", "ProfessionCDTrackerFrame", UIParent, "BackdropTemplate")
-f:SetSize(200, 40)
-f:SetPoint("CENTER", UIParent, "CENTER", 0, 200)
-f:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-  edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 12,
-  insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-f:SetBackdropColor(0, 0, 0, 0.75)
+-- The window: a normal WoW panel with a title and an X, hidden until opened (minimap button
+-- or /profcd). Esc closes it. Falls back to a plain dark panel if the template is missing.
+local ok, f = pcall(CreateFrame, "Frame", "ProfessionCDTrackerFrame", UIParent, "BasicFrameTemplateWithInset")
+local plain = not ok
+if plain then
+  f = CreateFrame("Frame", "ProfessionCDTrackerFrame", UIParent, "BackdropTemplate")
+  f:SetBackdrop({ bgFile = "Interface/DialogFrame/UI-DialogBox-Background",
+    edgeFile = "Interface/DialogFrame/UI-DialogBox-Border", edgeSize = 24,
+    insets = { left = 6, right = 6, top = 6, bottom = 6 } })
+end
+f:SetSize(220, 80)
+f:SetPoint("CENTER", UIParent, "CENTER", 0, 100)
+f:SetFrameStrata("DIALOG")
 f:SetMovable(true); f:EnableMouse(true); f:SetClampedToScreen(true)
 f:RegisterForDrag("LeftButton")
 f:SetScript("OnDragStart", f.StartMoving)
 f:SetScript("OnDragStop", function(s) s:StopMovingOrSizing(); s:SetUserPlaced(true) end)
-local text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-text:SetPoint("TOPLEFT", 8, -8); text:SetJustifyH("LEFT")
+f:Hide()
+table.insert(UISpecialFrames, "ProfessionCDTrackerFrame")
+local title = f.TitleText or f.title
+if type(title) == "table" then title:SetText("Profession cooldowns") end
+local TOP = plain and 12 or 32 -- room for the template's title bar
+local text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+text:SetPoint("TOPLEFT", 14, -TOP); text:SetJustifyH("LEFT")
 
 -- Seconds left from a (start, duration) pair, or nil when there is no real cooldown
 local function Left(start, duration)
@@ -82,9 +93,10 @@ local function Sorted(t)
   return keys
 end
 
-local function Draw()
+-- The list as text lines; used by the window and the minimap button's tooltip
+local function Lines()
   local now = time()
-  local lines = { "|cffd0a0ffProfession cooldowns|r" }
+  local lines = {}
   local function Section(title, mine)
     local first = true
     for _, char in ipairs(Sorted(db.chars)) do
@@ -99,19 +111,63 @@ local function Draw()
   end
   Section("This account", true)
   Section("Guild", false)
-  if #lines == 1 then lines[2] = "|cff999999No cooldown seen yet|r" end
-  text:SetText(table.concat(lines, "\n"))
-  f:SetSize(math.max(140, text:GetStringWidth() + 16), text:GetStringHeight() + 16)
+  if #lines == 0 then lines[1] = "|cff999999No cooldown seen yet|r" end
+  return lines
 end
 
--- A Lua error shows in the window instead of leaving it blank (WoW hides errors by default)
-local function Refresh()
-  local ok, err = pcall(Draw)
-  if not ok then
-    text:SetText("|cffff4040ProfCD error:|r\n" .. tostring(err))
-    f:SetSize(math.max(140, text:GetStringWidth() + 16), text:GetStringHeight() + 16)
-  end
+-- shortcut: no scroll bar; a very long guild list makes a tall window. Add a ScrollFrame if that happens.
+local function Show(str)
+  text:SetText(str)
+  f:SetSize(math.max(220, text:GetStringWidth() + 28), text:GetStringHeight() + TOP + 14)
 end
+
+-- A Lua error shows in the window instead of a blank one (WoW hides errors by default)
+local function Refresh()
+  local ok, lines = pcall(Lines)
+  Show(ok and table.concat(lines, "\n") or ("|cffff4040ProfCD error:|r\n" .. tostring(lines)))
+end
+
+-- Minimap button: hover for the list, click to open the window, drag to move it round the edge
+local btn = CreateFrame("Button", "ProfessionCDTrackerMinimapButton", Minimap)
+btn:SetSize(31, 31)
+btn:SetFrameStrata("MEDIUM"); btn:SetFrameLevel(8)
+btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+btn:RegisterForDrag("LeftButton")
+btn:SetHighlightTexture("Interface/Minimap/UI-Minimap-ZoomButton-Highlight")
+local bg = btn:CreateTexture(nil, "BACKGROUND")
+bg:SetTexture("Interface/Minimap/UI-Minimap-Background"); bg:SetSize(20, 20); bg:SetPoint("CENTER")
+local icon = btn:CreateTexture(nil, "ARTWORK")
+icon:SetSize(20, 20); icon:SetPoint("CENTER")
+icon:SetTexture((C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(MOONCLOTH)) or "Interface/Icons/INV_Misc_QuestionMark")
+local border = btn:CreateTexture(nil, "OVERLAY")
+border:SetTexture("Interface/Minimap/MiniMap-TrackingBorder"); border:SetSize(53, 53); border:SetPoint("TOPLEFT")
+
+local function PlaceButton()
+  local a, r = math.rad(db.angle or 200), (Minimap:GetWidth() or 140) / 2 + 5
+  btn:ClearAllPoints()
+  btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+end
+
+btn:SetScript("OnDragStart", function(s)
+  s:SetScript("OnUpdate", function()
+    local mx, my = Minimap:GetCenter()
+    local scale = Minimap:GetEffectiveScale()
+    local cx, cy = GetCursorPosition()
+    db.angle = math.deg((math.atan2 or math.atan)(cy / scale - my, cx / scale - mx))
+    PlaceButton()
+  end)
+end)
+btn:SetScript("OnDragStop", function(s) s:SetScript("OnUpdate", nil) end)
+btn:SetScript("OnClick", function() if f:IsShown() then f:Hide() else Refresh(); f:Show() end end)
+btn:SetScript("OnEnter", function(s)
+  GameTooltip:SetOwner(s, "ANCHOR_LEFT")
+  GameTooltip:AddLine("|cffd0a0ffProfession cooldowns|r")
+  local ok, lines = pcall(Lines)
+  for _, line in ipairs(ok and lines or { tostring(lines) }) do GameTooltip:AddLine(line, 1, 1, 1) end
+  GameTooltip:AddLine("|cff999999Click: open window   Drag: move|r")
+  GameTooltip:Show()
+end)
+btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 -- Guild sync ------------------------------------------------------------------------
 local function Queue(char, name)
@@ -236,7 +292,9 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
       for name, ready in pairs(cds) do if ready < time() - MAX_AGE then cds[name] = nil end end
     end
     C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
-    if db.hidden then f:Hide() end
+    db.hidden = nil -- 1.x always-on box setting; the window now starts closed
+    PlaceButton()
+    btn:SetShown(not db.hideButton)
     local ok, err = pcall(Check)
     Refresh()
     if not ok then print("|cffd0a0ffProfCD:|r couldn't read cooldowns: " .. tostring(err)) end
@@ -246,9 +304,9 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
       QueueAll(true)
       if IsInGuild() and not InCombatLockdown() and not IsInInstance() then Send("H") end
     end)
-    local ready = {}
+    local ready = {} -- login message: this account's characters only
     for _, char in ipairs(Sorted(db.chars)) do
-      for _, name in ipairs(Sorted(db.chars[char])) do
+      for _, name in ipairs(db.mine[char] and Sorted(db.chars[char]) or {}) do
         if db.chars[char][name] <= time() then ready[#ready + 1] = char:match("^[^-]+") .. " " .. Label(name) end
       end
     end
@@ -285,11 +343,14 @@ SlashCmdList.PROFCD = function(msg)
     QueueAll(true)
     if Send("H") then print("|cffd0a0ffProfCD:|r asked the guild for cooldowns") end
   elseif cmd == "reset" then
-    f:ClearAllPoints(); f:SetPoint("CENTER", UIParent, "CENTER", 0, 200); f:Show()
-    db.hidden = nil
+    f:ClearAllPoints(); f:SetPoint("CENTER", UIParent, "CENTER", 0, 100)
+    db.angle = nil; PlaceButton()
+  elseif cmd == "minimap" then
+    db.hideButton = not db.hideButton or nil
+    btn:SetShown(not db.hideButton)
+  elseif cmd == "help" then
+    print("|cffd0a0ffProfCD:|r /profcd = open/close, /profcd sync = ask the guild again, /profcd forget <name>, /profcd minimap = hide/show the minimap button, /profcd reset = move window + button back")
   else
-    f:SetShown(not f:IsShown())
-    db.hidden = not f:IsShown() or nil
-    print("|cffd0a0ffProfCD:|r /profcd = show/hide, /profcd sync = ask the guild again, /profcd forget <name>, /profcd reset = move back to centre")
+    if f:IsShown() then f:Hide() else Refresh(); f:Show() end
   end
 end

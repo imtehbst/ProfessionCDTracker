@@ -15,14 +15,19 @@ local function obj()
   return setmetatable(o, { __index = function(t, k) return function(self, ...)
     if k == "RegisterEvent" or k == "RegisterUnitEvent" then events[...] = true end
     if k == "SetScript" then local name, fn = ...; rawset(t, "_" .. name, fn) end
-    if k == "CreateFontString" then fontstring = obj(); return fontstring end
+    if k == "CreateFontString" then fontstring = fontstring or obj(); return fontstring end
+    if k == "CreateTexture" then return obj() end
     if k == "SetText" then rawset(t, "text", ...) end
     if k == "GetStringWidth" or k == "GetStringHeight" then return 10 end
     if k == "IsShown" then return true end
+    if k == "GetWidth" then return 140 end
+    if k == "AddLine" then tip[#tip + 1] = ... end
   end end })
 end
 UIParent = obj()
-function CreateFrame() frame = obj(); return frame end
+frames, tip, UISpecialFrames = {}, {}, {}
+Minimap, GameTooltip = obj(), obj()
+function CreateFrame(_, name) local o = obj(); frames[name] = o; frame = frame or o; return o end
 function UnitName() return PLAYER end
 function GetRealmName() return "Wild Growth" end
 function GetNormalizedRealmName() return "WildGrowth" end
@@ -86,7 +91,12 @@ assert D.eval('ProfessionCDTrackerDB.mine["Sy"]') is True and D.eval('Profession
 assert D.eval("fontstring.text").count("Sy") == 1, D.eval("fontstring.text")
 
 # the window shows its heading and A's cooldown
-assert "Profession cooldowns" in A.eval("fontstring.text") and "Mooncloth" in A.eval("fontstring.text")
+assert "This account" in A.eval("fontstring.text") and "Mooncloth" in A.eval("fontstring.text")
+assert A.eval('UISpecialFrames[1]') == "ProfessionCDTrackerFrame"  # Esc closes the window
+# hovering the minimap button lists the same cooldowns in the tooltip
+A.execute('frames.ProfessionCDTrackerMinimapButton._OnEnter(frames.ProfessionCDTrackerMinimapButton)')
+tip = A.eval('table.concat(tip, " | ")')
+assert "Profession cooldowns" in tip and "Styles" in tip and "Mooncloth" in tip, tip
 
 # --- a blank realm name at login (seen in game: window came up empty) must not break it
 for setup in ['GetNormalizedRealmName = function() return "" end',
@@ -159,5 +169,10 @@ A.execute("InCombatLockdown = function() return true end; outbox = {}")
 A.execute('SlashCmdList.PROFCD("sync")')  # the hello itself may go; the queue must wait
 A.execute("outbox = {}; pump()")
 assert A.eval("#outbox") == 0
+
+# login chat message lists only this account's ready cooldowns, not guildies'
+L = client("Me", 'ProfessionCDTrackerDB = { chars = { Me = { Mooncloth = 10 }, Pal = { Mooncloth = 10 } }, mine = { Me = true } }')
+msg = " ".join(L.eval('printed')[i] for i in range(1, len(L.eval('printed')) + 1))
+assert "Me Mooncloth" in msg and "Pal" not in msg, msg
 
 print("ProfessionCDTracker self-check: all passed")

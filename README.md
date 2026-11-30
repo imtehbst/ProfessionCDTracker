@@ -8,7 +8,7 @@ It tracks:
 - **Dedicated Study** from the Legacy talents
 - **Every alchemy transmute** (each gets its own line)
 
-A small window lists your characters under **This account** and everyone else's under **Guild**, with the time left or **READY** in green. At login, chat tells you what's ready.
+Nothing sits on your screen. A **minimap button** (Mooncloth icon) shows the list when you hover it: your characters under **This account**, everyone else's under **Guild**, with the time left or **READY** in green. Click it to open the same list in a window (Esc or the X closes it). At login, chat tells you which of your own cooldowns are ready.
 
 ## Guild sync
 
@@ -22,10 +22,12 @@ Everyone in your guild with the addon shares what they know over hidden addon me
 
 ## Commands
 
-- `/profcd` (or `/mooncd`) shows or hides the window. Drag it to move it.
+- `/profcd` (or `/mooncd`) opens or closes the window. Drag the window by its title bar to move it.
+- Drag the minimap button to move it around the minimap. `/profcd minimap` hides or shows it.
 - `/profcd sync` asks the guild again.
 - `/profcd forget <name>` removes a character. Gossip from guildies won't bring it back.
-- `/profcd reset` puts the window back in the middle of the screen.
+- `/profcd reset` puts the window and the minimap button back where they started.
+- `/profcd help` lists the commands.
 
 A cooldown shows up after you use it once with the addon installed. Mooncloth, the Salt Shaker and anything already used once are also picked up at login.
 
