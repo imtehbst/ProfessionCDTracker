@@ -1,0 +1,38 @@
+# MoonclothCD
+
+A WoW Forever addon (Interface 16001) that tracks profession cooldowns on all your characters and shares them with your guild.
+
+It tracks:
+- **Mooncloth** (4 days)
+- **Salt Shaker** (for Refined Deeprock Salt)
+- **Dedicated Study** from the Legacy talents
+- **Every alchemy transmute** (each gets its own line)
+
+A small window lists your characters under **This account** and everyone else's under **Guild**, with the time left or **READY** in green. At login, chat tells you what's ready.
+
+## Guild sync
+
+Everyone in your guild with the addon shares what they know over hidden addon messages:
+
+- At login the addon says hello to the guild. Anyone online with it replies with every cooldown they know about, including other people's.
+- When you use a cooldown, it tells the guild straight away.
+- Newest wins. Because everyone passes everything on, you see a guildie's cooldowns even if they logged off hours ago, as long as someone who saw them is online.
+- Your **second account** works the same way. Put a character from it in the guild and its alts show up on your main.
+- Messages are only sent out of combat and outside dungeons/raids, one per second. Anything new waits until you're out.
+
+## Commands
+
+- `/mooncd` shows or hides the window. Drag it to move it.
+- `/mooncd sync` asks the guild again.
+- `/mooncd forget <name>` removes a character. Gossip from guildies won't bring it back.
+- `/mooncd reset` puts the window back in the middle of the screen.
+
+A cooldown shows up after you use it once with the addon installed. Mooncloth, the Salt Shaker and anything already used once are also picked up at login.
+
+## Install
+
+Download the ZIP, then copy `MoonclothCD.lua` and `MoonclothCD.toc` into a folder named `MoonclothCD` in `World of Warcraft\_forever_\Interface\AddOns`. The folder must be called exactly `MoonclothCD`.
+
+## Self-check
+
+`python tests/test_sync.py` (needs `pip install lupa`) loads the addon in fake WoW clients and checks recording, guild sync, hello replies, forget and save migration.

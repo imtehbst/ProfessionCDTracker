@@ -1,0 +1,142 @@
+# Self-check for MoonclothCD: loads the addon in two fake WoW clients (real Lua via lupa)
+# and checks login migration, recording, guild sync, hello replies and forget.
+# Run: python tests/test_sync.py   (needs: pip install lupa)
+import os, lupa
+
+ADDON = open(os.path.join(os.path.dirname(__file__), "..", "MoonclothCD.lua"), encoding="utf-8").read()
+
+MOCK = r"""
+NOW, CLOCK = 1000000, 500
+function time() return NOW end
+function GetTime() return CLOCK end
+outbox, timers, tickers, events = {}, {}, {}, {}
+local function obj()
+  local o = {}
+  return setmetatable(o, { __index = function(t, k) return function(self, ...)
+    if k == "RegisterEvent" or k == "RegisterUnitEvent" then events[...] = true end
+    if k == "SetScript" then local name, fn = ...; rawset(t, "_" .. name, fn) end
+    if k == "CreateFontString" then return obj() end
+    if k == "SetText" then rawset(t, "text", ...) end
+    if k == "GetStringWidth" or k == "GetStringHeight" then return 10 end
+    if k == "IsShown" then return true end
+  end end })
+end
+UIParent = obj()
+function CreateFrame() frame = obj(); return frame end
+function UnitName() return PLAYER end
+function GetRealmName() return "Wild Growth" end
+function GetNormalizedRealmName() return "WildGrowth" end
+function IsInGuild() return true end
+function InCombatLockdown() return false end
+function IsInInstance() return false end
+CD = {}      -- spellID -> {start, duration}
+ITEMCD = {}  -- itemID -> {start, duration}
+NAMES = { [18560] = "Mooncloth", [17187] = "Transmute: Arcanite", [999] = "Dedicated Study" }
+C_Spell = {
+  GetSpellCooldown = function(id) local c = CD[id] or {0, 0}; return { startTime = c[1], duration = c[2] } end,
+  GetSpellName = function(id) return NAMES[id] end,
+}
+C_Container = { GetItemCooldown = function(id) local c = ITEMCD[id] or {0, 0}; return c[1], c[2], 1 end }
+C_Timer = {
+  After = function(_, fn) timers[#timers + 1] = fn end,
+  NewTicker = function(s, fn) tickers[#tickers + 1] = { s = s, fn = fn } end,
+}
+C_ChatInfo = {
+  RegisterAddonMessagePrefix = function() end,
+  SendAddonMessage = function(prefix, text, chan) outbox[#outbox + 1] = { prefix, text, chan } end,
+}
+SlashCmdList = {}
+printed = {}
+function print(...) printed[#printed + 1] = table.concat({ ... }, " ") end
+function fire(ev, ...) frame._OnEvent(frame, ev, ...) end
+function runTimers() local t = timers; timers = {}; for _, fn in ipairs(t) do fn() end end
+function pump(n) for _ = 1, n or 50 do for _, t in ipairs(tickers) do if t.s < 2 then t.fn() end end end end
+"""
+
+def client(player, saved=None):
+    lua = lupa.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(MOCK)
+    lua.globals().PLAYER = player
+    if saved:
+        lua.execute(saved)
+    lua.execute(ADDON)
+    lua.execute('fire("PLAYER_LOGIN")')
+    return lua
+
+def deliver(src, dst, sender):
+    out = src.eval("outbox")
+    msgs = [(out[i][1], out[i][2], out[i][3]) for i in range(1, len(out) + 1)]
+    src.execute("outbox = {}")
+    for prefix, text, chan in msgs:
+        dst.globals().fire("CHAT_MSG_ADDON", prefix, text, chan, sender)
+    return msgs
+
+# --- A: an old 1.1 save (realm with a space) migrates to the new layout
+A = client("Styles", 'MoonclothCDDB = { chars = { ["Styles-Wild Growth"] = { Mooncloth = 1100000 } }, ids = {} }')
+assert A.eval('MoonclothCDDB.chars["Styles-WildGrowth"].Mooncloth') == 1100000
+assert A.eval('MoonclothCDDB.mine["Styles-WildGrowth"]') is True
+assert A.eval('MoonclothCDDB.chars["Styles-Wild Growth"]') is None
+
+# --- 1.0 save (one number per character) still migrates
+A0 = client("Styles", 'MoonclothCDDB = { chars = { ["Styles-Wild Growth"] = 1100000 } }')
+assert A0.eval('MoonclothCDDB.chars["Styles-WildGrowth"].Mooncloth') == 1100000
+
+B = client("Guildie")
+
+# login: after 10 s both say hello and queue their own entries
+A.execute("runTimers()"); B.execute("runTimers()")
+a_hello = deliver(A, B, "Styles-WildGrowth")
+assert ("MoonCD", "H", "GUILD") in a_hello, a_hello
+deliver(B, A, "Guildie-WildGrowth")
+
+# A pumps its queue: B learns A's Mooncloth as a guild entry with the same end time
+A.execute("pump()")
+deliver(A, B, "Styles-WildGrowth")
+assert B.eval('MoonclothCDDB.chars["Styles-WildGrowth"].Mooncloth') == 1100000
+assert not B.eval('MoonclothCDDB.mine["Styles-WildGrowth"]')
+text = B.eval("frame and nil") or B.eval("nil")
+
+# --- A casts a transmute: recorded by name, ID remembered, sent to the guild
+A.execute("CD[17187] = { CLOCK, 86400 }")
+A.execute('fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 17187)')
+A.execute("runTimers()")
+assert A.eval('MoonclothCDDB.ids["Transmute: Arcanite"]') == 17187
+assert A.eval('MoonclothCDDB.chars["Styles-WildGrowth"]["Transmute: Arcanite"]') == 1000000 + 86400
+A.execute("pump()")
+deliver(A, B, "Styles-WildGrowth")
+assert B.eval('MoonclothCDDB.chars["Styles-WildGrowth"]["Transmute: Arcanite"]') == 1000000 + 86400
+
+# Dedicated Study with no cooldown reported falls back to 23 h
+A.execute('fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 999)'); A.execute("runTimers()")
+assert A.eval('MoonclothCDDB.chars["Styles-WildGrowth"]["Dedicated Study"]') == 1000000 + 23 * 3600
+
+# Salt Shaker item cooldown is picked up on BAG_UPDATE_COOLDOWN
+A.execute("ITEMCD[15846] = { CLOCK, 3 * 86400 }"); A.execute('fire("BAG_UPDATE_COOLDOWN")')
+assert A.eval('MoonclothCDDB.chars["Styles-WildGrowth"]["Salt Shaker"]') == 1000000 + 3 * 86400
+
+# --- C logs in later with nothing: B (who has A's data) answers C's hello for A
+C = client("Late")
+C.execute("runTimers()")
+deliver(C, B, "Late-WildGrowth")      # hello reaches B
+B.execute("runTimers(); pump()")
+deliver(B, C, "Guildie-WildGrowth")
+assert C.eval('MoonclothCDDB.chars["Styles-WildGrowth"].Mooncloth') == 1100000
+
+# a guildie can't overwrite your own characters
+B.globals().fire("CHAT_MSG_ADDON", "MoonCD", "D;Styles-WildGrowth;Mooncloth;5", "GUILD", "Guildie-WildGrowth")
+A.globals().fire("CHAT_MSG_ADDON", "MoonCD", "D;Styles-WildGrowth;Mooncloth;5", "GUILD", "Guildie-WildGrowth")
+assert A.eval('MoonclothCDDB.chars["Styles-WildGrowth"].Mooncloth') == 1100000
+
+# --- forget: removed and not brought back by gossip
+C.execute('SlashCmdList.MOONCLOTHCD("forget styles")')
+assert C.eval('MoonclothCDDB.chars["Styles-WildGrowth"]') is None
+C.globals().fire("CHAT_MSG_ADDON", "MoonCD", "D;Styles-WildGrowth;Mooncloth;500", "GUILD", "Guildie-WildGrowth")
+assert C.eval('MoonclothCDDB.chars["Styles-WildGrowth"]') is None
+
+# nothing is sent in combat
+A.execute("InCombatLockdown = function() return true end; outbox = {}")
+A.execute('SlashCmdList.MOONCLOTHCD("sync")')  # the hello itself may go; the queue must wait
+A.execute("outbox = {}; pump()")
+assert A.eval("#outbox") == 0
+
+print("MoonclothCD self-check: all passed")
