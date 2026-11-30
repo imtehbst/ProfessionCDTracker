@@ -121,10 +121,36 @@ local function Show(str)
   f:SetSize(math.max(220, text:GetStringWidth() + 28), text:GetStringHeight() + TOP + 14)
 end
 
+-- Optional always-on box (the original look): see-through, draggable, remembered across logins.
+-- Right-click the minimap button or /profcd pin turns it on/off.
+local box = CreateFrame("Frame", "ProfessionCDTrackerBox", UIParent, "BackdropTemplate")
+box:SetSize(200, 40)
+box:SetPoint("CENTER", UIParent, "CENTER", 0, 200)
+box:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background",
+  edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 12,
+  insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+box:SetBackdropColor(0, 0, 0, 0.75)
+box:SetMovable(true); box:EnableMouse(true); box:SetClampedToScreen(true)
+box:RegisterForDrag("LeftButton")
+box:SetScript("OnDragStart", box.StartMoving)
+box:SetScript("OnDragStop", function(s) s:StopMovingOrSizing(); s:SetUserPlaced(true) end)
+box:Hide()
+local boxText = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+boxText:SetPoint("TOPLEFT", 8, -8); boxText:SetJustifyH("LEFT")
+
 -- A Lua error shows in the window instead of a blank one (WoW hides errors by default)
 local function Refresh()
   local ok, lines = pcall(Lines)
-  Show(ok and table.concat(lines, "\n") or ("|cffff4040ProfCD error:|r\n" .. tostring(lines)))
+  local str = ok and table.concat(lines, "\n") or ("|cffff4040ProfCD error:|r\n" .. tostring(lines))
+  Show(str)
+  boxText:SetText("|cffd0a0ffProfession cooldowns|r\n" .. str)
+  box:SetSize(math.max(140, boxText:GetStringWidth() + 16), boxText:GetStringHeight() + 16)
+end
+
+local function SetPinned(on)
+  db.pinned = on or nil
+  box:SetShown(on)
+  if on then Refresh() end
 end
 
 -- Minimap button: hover for the list, click to open the window, drag to move it round the edge
@@ -158,13 +184,16 @@ btn:SetScript("OnDragStart", function(s)
   end)
 end)
 btn:SetScript("OnDragStop", function(s) s:SetScript("OnUpdate", nil) end)
-btn:SetScript("OnClick", function() if f:IsShown() then f:Hide() else Refresh(); f:Show() end end)
+btn:SetScript("OnClick", function(_, button)
+  if button == "RightButton" then SetPinned(not db.pinned)
+  elseif f:IsShown() then f:Hide() else Refresh(); f:Show() end
+end)
 btn:SetScript("OnEnter", function(s)
   GameTooltip:SetOwner(s, "ANCHOR_LEFT")
   GameTooltip:AddLine("|cffd0a0ffProfession cooldowns|r")
   local ok, lines = pcall(Lines)
   for _, line in ipairs(ok and lines or { tostring(lines) }) do GameTooltip:AddLine(line, 1, 1, 1) end
-  GameTooltip:AddLine("|cff999999Click: open window   Drag: move|r")
+  GameTooltip:AddLine("|cff999999Click: open window   Right-click: always-on box on/off   Drag: move|r")
   GameTooltip:Show()
 end)
 btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -295,6 +324,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     db.hidden = nil -- 1.x always-on box setting; the window now starts closed
     PlaceButton()
     btn:SetShown(not db.hideButton)
+    box:SetShown(db.pinned == true)
     local ok, err = pcall(Check)
     Refresh()
     if not ok then print("|cffd0a0ffProfCD:|r couldn't read cooldowns: " .. tostring(err)) end
@@ -342,14 +372,17 @@ SlashCmdList.PROFCD = function(msg)
   elseif cmd == "sync" then
     QueueAll(true)
     if Send("H") then print("|cffd0a0ffProfCD:|r asked the guild for cooldowns") end
+  elseif cmd == "pin" then
+    SetPinned(not db.pinned)
   elseif cmd == "reset" then
     f:ClearAllPoints(); f:SetPoint("CENTER", UIParent, "CENTER", 0, 100)
+    box:ClearAllPoints(); box:SetPoint("CENTER", UIParent, "CENTER", 0, 200)
     db.angle = nil; PlaceButton()
   elseif cmd == "minimap" then
     db.hideButton = not db.hideButton or nil
     btn:SetShown(not db.hideButton)
   elseif cmd == "help" then
-    print("|cffd0a0ffProfCD:|r /profcd = open/close, /profcd sync = ask the guild again, /profcd forget <name>, /profcd minimap = hide/show the minimap button, /profcd reset = move window + button back")
+    print("|cffd0a0ffProfCD:|r /profcd = open/close, /profcd sync = ask the guild again, /profcd forget <name>, /profcd pin = always-on box on/off, /profcd minimap = hide/show the minimap button, /profcd reset = move window, box + button back")
   else
     if f:IsShown() then f:Hide() else Refresh(); f:Show() end
   end

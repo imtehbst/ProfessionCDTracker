@@ -15,7 +15,8 @@ local function obj()
   return setmetatable(o, { __index = function(t, k) return function(self, ...)
     if k == "RegisterEvent" or k == "RegisterUnitEvent" then events[...] = true end
     if k == "SetScript" then local name, fn = ...; rawset(t, "_" .. name, fn) end
-    if k == "CreateFontString" then fontstring = fontstring or obj(); return fontstring end
+    if k == "CreateFontString" then local o = obj(); fontstrings[#fontstrings + 1] = o; fontstring = fontstring or o; return o end
+    if k == "SetShown" then rawset(t, "shown", (...)) end
     if k == "CreateTexture" then return obj() end
     if k == "SetText" then rawset(t, "text", ...) end
     if k == "GetStringWidth" or k == "GetStringHeight" then return 10 end
@@ -25,7 +26,7 @@ local function obj()
   end end })
 end
 UIParent = obj()
-frames, tip, UISpecialFrames = {}, {}, {}
+frames, tip, UISpecialFrames, fontstrings = {}, {}, {}, {}
 Minimap, GameTooltip = obj(), obj()
 function CreateFrame(_, name) local o = obj(); frames[name] = o; frame = frame or o; return o end
 function UnitName() return PLAYER end
@@ -169,6 +170,16 @@ A.execute("InCombatLockdown = function() return true end; outbox = {}")
 A.execute('SlashCmdList.PROFCD("sync")')  # the hello itself may go; the queue must wait
 A.execute("outbox = {}; pump()")
 assert A.eval("#outbox") == 0
+
+# always-on box: off by default, /profcd pin and right-click toggle it, remembered across logins
+assert not A.eval('ProfessionCDTrackerDB.pinned')
+A.execute('SlashCmdList.PROFCD("pin")')
+assert A.eval('ProfessionCDTrackerDB.pinned') is True and A.eval('frames.ProfessionCDTrackerBox.shown') is True
+assert "Mooncloth" in A.eval('fontstrings[2].text')
+A.execute('frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "RightButton")')
+assert not A.eval('ProfessionCDTrackerDB.pinned') and A.eval('frames.ProfessionCDTrackerBox.shown') is False
+P = client("Pinner", 'ProfessionCDTrackerDB = { pinned = true }')
+assert P.eval('frames.ProfessionCDTrackerBox.shown') is True
 
 # login chat message lists only this account's ready cooldowns, not guildies'
 L = client("Me", 'ProfessionCDTrackerDB = { chars = { Me = { Mooncloth = 10 }, Pal = { Mooncloth = 10 } }, mine = { Me = true } }')

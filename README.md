@@ -24,6 +24,7 @@ Everyone in your guild with the addon shares what they know over hidden addon me
 
 - `/profcd` (or `/mooncd`) opens or closes the window. Drag the window by its title bar to move it.
 - Drag the minimap button to move it around the minimap. `/profcd minimap` hides or shows it.
+- **Always-on box:** right-click the minimap button (or `/profcd pin`) to keep a small see-through list on screen. Do it again to turn it off. It stays on or off across logins; drag it to move it.
 - `/profcd sync` asks the guild again.
 - `/profcd forget <name>` removes a character. Gossip from guildies won't bring it back.
 - `/profcd reset` puts the window and the minimap button back where they started.
