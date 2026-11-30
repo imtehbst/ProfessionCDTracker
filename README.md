@@ -8,7 +8,7 @@ It tracks:
 - **Dedicated Study** from the Legacy talents
 - **Every alchemy transmute** (each gets its own line)
 
-Nothing sits on your screen. A **minimap button** (Mooncloth icon) shows the list when you hover it: your characters under **This account**, everyone else's under **Guild**, with the time left or **READY** in green. Click it to open the same list in a window (Esc or the X closes it). At login, chat tells you which of your own cooldowns are ready.
+Nothing sits on your screen. A **minimap button** (the Grumpy Shark) shows the list when you hover it: your characters under **This account**, everyone else's under **Guild**, with the time left or **READY** in green. Click it to open the same list in a window (Esc or the X closes it). At login, chat tells you which of your own cooldowns are ready.
 
 ## Guild sync
 
@@ -34,7 +34,7 @@ A cooldown shows up after you use it once with the addon installed. Mooncloth, t
 
 ## Install
 
-Download the ZIP, then copy `ProfessionCDTracker.lua` and `ProfessionCDTracker.toc` into a folder named `ProfessionCDTracker` in `World of Warcraft\_forever_\Interface\AddOns`. The folder must be called exactly `ProfessionCDTracker`.
+Download the ZIP, then copy `ProfessionCDTracker.lua`, `ProfessionCDTracker.toc` and `shark.tga` into a folder named `ProfessionCDTracker` in `World of Warcraft\_forever_\Interface\AddOns`. The folder must be called exactly `ProfessionCDTracker`.
 
 ## Self-check
 
