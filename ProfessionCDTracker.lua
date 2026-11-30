@@ -162,7 +162,10 @@ local bg = btn:CreateTexture(nil, "BACKGROUND")
 -- minimap-button offsets (as LibDBIcon does) instead of CENTER
 bg:SetTexture("Interface/Minimap/UI-Minimap-Background"); bg:SetSize(20, 20); bg:SetPoint("TOPLEFT", 7, -5)
 local icon = btn:CreateTexture(nil, "ARTWORK")
-icon:SetSize(18, 18); icon:SetPoint("TOPLEFT", 7, -6)
+-- shark.tga is centred between the eyes, so the face sits in the middle of the ring;
+-- the round mask tucks the fin/hood edges under the ring
+icon:SetSize(24, 24); icon:SetPoint("TOPLEFT", 3.5, -2.5)
+if icon.SetMask then pcall(icon.SetMask, icon, "Interface/CharacterFrame/TempPortraitAlphaMask") end
 icon:SetTexture("Interface/AddOns/ProfessionCDTracker/shark") -- the Grumpy Shark (shark.tga, 64x64)
 local border = btn:CreateTexture(nil, "OVERLAY")
 border:SetTexture("Interface/Minimap/MiniMap-TrackingBorder"); border:SetSize(53, 53); border:SetPoint("TOPLEFT")
