@@ -333,6 +333,13 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     db.ids.Mooncloth = MOONCLOTH
     db.mine = db.mine or {}
     db.linked = db.linked or {}
+    for _, key in ipairs(Sorted(db.linked)) do -- (a copy of the keys) 1.15/1.16 kept "Sy second" whole; fix to the first word
+      local name = key:match("^[^%s%-]+")
+      if name and name ~= key then
+        db.linked[key] = nil
+        db.linked[name:sub(1, 1):upper() .. name:sub(2):lower()] = true
+      end
+    end
     -- 1.3/1.4 saved "Name-Realm" or "Name-": merge into plain names, keeping the later end time
     for _, t in ipairs({ db.chars, db.mine, db.ignore }) do
       for _, key in ipairs(Sorted(t)) do -- a copy of the keys: we add keys while looping
@@ -392,6 +399,9 @@ SLASH_PROFCD2 = "/mooncd"
 SlashCmdList.PROFCD = function(msg)
   local cmd, arg = msg:match("^(%S*)%s*(.-)$")
   cmd = cmd:lower()
+  if cmd == "add" or cmd == "remove" then
+    arg = arg:match("^[^%s%-]+") or "" -- "Sy Second" / "Sy-Second": the name is the first word
+  end
   if (cmd == "add" or cmd == "remove") and arg ~= "" then
     -- use the saved spelling if we know the character, else "Name" capitalised like WoW does
     local key = arg:sub(1, 1):upper() .. arg:sub(2):lower()

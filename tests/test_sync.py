@@ -206,6 +206,15 @@ assert H.eval('fontstrings[1].text').index("Guild") < H.eval('fontstrings[1].tex
 H.execute('SlashCmdList.PROFCD("add Hunter")')  # own character: refused, not linked
 assert not H.eval('ProfessionCDTrackerDB.linked.Hunter')
 
+# "Sy second" (name + realm) is stored as Sy, and an old bad entry is fixed at login
+N = client("Hunt")
+N.execute('SlashCmdList.PROFCD("add Sy second")')
+assert N.eval('ProfessionCDTrackerDB.linked.Sy') is True and N.eval('ProfessionCDTrackerDB.linked["Sy second"]') is None
+N2 = client("Hunt", 'ProfessionCDTrackerDB = { linked = { ["Sy second"] = true } }')
+assert N2.eval('ProfessionCDTrackerDB.linked.Sy') is True and N2.eval('ProfessionCDTrackerDB.linked["Sy second"]') is None
+N2.execute('SlashCmdList.PROFCD("remove Sy-Second")')
+assert N2.eval('ProfessionCDTrackerDB.linked.Sy') is None
+
 # login chat message lists only this account's ready cooldowns, not guildies'
 L = client("Me", 'ProfessionCDTrackerDB = { chars = { Me = { Mooncloth = 10 }, Pal = { Mooncloth = 10 } }, mine = { Me = true } }')
 msg = " ".join(L.eval('printed')[i] for i in range(1, len(L.eval('printed')) + 1))
