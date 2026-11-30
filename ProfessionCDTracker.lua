@@ -37,7 +37,8 @@ f:SetScript("OnDragStop", function(s) s:StopMovingOrSizing(); s:SetUserPlaced(tr
 f:Hide()
 table.insert(UISpecialFrames, "ProfessionCDTrackerFrame")
 local title = f.TitleText or f.title
-if type(title) == "table" then title:SetText("Profession cooldowns") end
+local function SetTitle(s) if type(title) == "table" then title:SetText(s) end end
+SetTitle("Profession cooldowns")
 local TOP = plain and 12 or 32 -- room for the template's title bar
 local text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 text:SetPoint("TOPLEFT", 14, -TOP); text:SetJustifyH("LEFT")
@@ -151,10 +152,22 @@ local function Text(onlyMine)
   return ok and table.concat(lines, "\n") or ("|cffff4040ProfCD error:|r\n" .. tostring(lines))
 end
 
+-- Guildies only show in the window opened by /profcd guild; everywhere else is My characters
+local guildView = false
 local function Refresh()
-  Show(Text(false))
+  Show(Text(not guildView))
   boxText:SetText("|cffd0a0ffProfession cooldowns|r\n" .. Text(true))
   box:SetSize(math.max(140, boxText:GetStringWidth() + 16), boxText:GetStringHeight() + 16)
+end
+
+-- Open/close the window; guild = true shows everyone, false only My characters.
+-- Asking for the other view while it's open switches instead of closing.
+local function Toggle(guild)
+  if f:IsShown() and guildView == guild then f:Hide() return end
+  guildView = guild
+  SetTitle(guild and "Guild cooldowns" or "Profession cooldowns")
+  Refresh()
+  f:Show()
 end
 
 local function SetPinned(on)
@@ -203,14 +216,15 @@ end)
 btn:SetScript("OnDragStop", function(s) s:SetScript("OnUpdate", nil) end)
 btn:SetScript("OnClick", function(_, button)
   if button == "RightButton" then SetPinned(not db.pinned)
-  elseif f:IsShown() then f:Hide() else Refresh(); f:Show() end
+  else Toggle(false) end
 end)
 btn:SetScript("OnEnter", function(s)
   GameTooltip:SetOwner(s, "ANCHOR_LEFT")
   GameTooltip:AddLine("|cffd0a0ffProfession cooldowns|r")
-  local ok, lines = pcall(Lines)
+  local ok, lines = pcall(Lines, true)
   for _, line in ipairs(ok and lines or { tostring(lines) }) do GameTooltip:AddLine(line, 1, 1, 1) end
   GameTooltip:AddLine("|cff999999Click: open window   Right-click: always-on box on/off   Drag: move|r")
+  GameTooltip:AddLine("|cff999999/profcd guild: everyone in the guild|r")
   GameTooltip:Show()
 end)
 btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -404,6 +418,8 @@ SlashCmdList.PROFCD = function(msg)
       end
     end
     Refresh()
+  elseif cmd == "guild" then
+    Toggle(true)
   elseif cmd == "sync" then
     QueueAll(true)
     if Send("H") then print("|cffd0a0ffProfCD:|r asked the guild for cooldowns") end
@@ -417,8 +433,8 @@ SlashCmdList.PROFCD = function(msg)
     db.hideButton = not db.hideButton or nil
     btn:SetShown(not db.hideButton)
   elseif cmd == "help" then
-    print("|cffd0a0ffProfCD:|r /profcd = open/close, /profcd add <name> / remove <name> = put a character (e.g. an alt on another account) in My characters, /profcd sync = ask the guild again, /profcd forget <name>, /profcd pin = always-on box on/off, /profcd minimap = hide/show the minimap button, /profcd reset = move window, box + button back")
+    print("|cffd0a0ffProfCD:|r /profcd = open/close (My characters), /profcd guild = everyone in the guild, /profcd add <name> / remove <name> = put a character (e.g. an alt on another account) in My characters, /profcd sync = ask the guild again, /profcd forget <name>, /profcd pin = always-on box on/off, /profcd minimap = hide/show the minimap button, /profcd reset = move window, box + button back")
   else
-    if f:IsShown() then f:Hide() else Refresh(); f:Show() end
+    Toggle(false)
   end
 end

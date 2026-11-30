@@ -8,7 +8,7 @@ It tracks:
 - **Dedicated Study** from the Legacy talents
 - **Every alchemy transmute** (each gets its own line)
 
-Nothing sits on your screen. A **minimap button** (the Grumpy Shark) shows the list when you hover it: your characters under **My characters**, everyone else's under **Guild**, with the time left or **READY** in green. Click it to open the same list in a window (Esc or the X closes it). At login, chat tells you which of your own cooldowns are ready.
+Nothing sits on your screen. A **minimap button** (the Grumpy Shark) shows **My characters** when you hover it, with the time left or **READY** in green. Click it to open the same list in a window (Esc or the X closes it). Guildies only show when you ask: `/profcd guild` opens the full list for the whole guild. At login, chat tells you which of your own cooldowns are ready.
 
 ## Guild sync
 
@@ -32,9 +32,10 @@ Run it after you quit WoW, or let Windows run it every few minutes (it does noth
 
 ## Commands
 
-- `/profcd` (or `/mooncd`) opens or closes the window. Drag the window by its title bar to move it.
+- `/profcd` (or `/mooncd`) opens or closes the window (My characters).
+- `/profcd guild` opens the complete list, with everyone in the guild. Drag the window by its title bar to move it.
 - Drag the minimap button to move it around the minimap. `/profcd minimap` hides or shows it.
-- **Always-on box:** right-click the minimap button (or `/profcd pin`) to keep **My characters** on screen as plain text (no box). Guildies stay in the tooltip and window so they don't crowd your screen. Do it again to turn it off. It stays on or off across logins; drag it to move it.
+- **Always-on box:** right-click the minimap button (or `/profcd pin`) to keep **My characters** on screen as plain text (no box). Do it again to turn it off. It stays on or off across logins; drag it to move it.
 - `/profcd add <name>` puts a character in **My characters**, e.g. your alt on another WoW account (it must be in the guild; its cooldowns arrive by guild sync). `/profcd remove <name>` takes it off. Everyone sets up their own list.
 - `/profcd sync` asks the guild again.
 - `/profcd forget <name>` removes a character. Gossip from guildies won't bring it back.

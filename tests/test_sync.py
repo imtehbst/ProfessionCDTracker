@@ -191,11 +191,18 @@ H.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Sy;Mooncloth;3600", "GUILD", "Sy
 H.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Pal;Mooncloth;7200", "GUILD", "Pal-WildGrowth")
 assert H.eval('ProfessionCDTrackerDB.chars.Sy.Mooncloth') == 1000000 + 3600
 win, box = H.eval('fontstrings[1].text'), H.eval('fontstrings[2].text')
+# guildies only in /profcd guild; window, box and tooltip show My characters
+assert "Sy" in win and "Pal" not in win and "Guild" not in win, win
+assert "Sy" in box and "Pal" not in box and "Guild" not in box, box
+H.execute('tip = {}; frames.ProfessionCDTrackerMinimapButton._OnEnter(frames.ProfessionCDTrackerMinimapButton)')
+t = H.eval('table.concat(tip, " | ")')
+assert "Sy" in t and "Pal" not in t, t
+H.execute('SlashCmdList.PROFCD("guild")')
+win = H.eval('fontstrings[1].text')
 assert win.index("My characters") < win.index("Sy") < win.index("Guild") < win.index("Pal"), win
-assert "Sy" in box and "Pal" not in box and "Guild" not in box, box  # box: My characters only
 H.execute('SlashCmdList.PROFCD("remove Sy")')
 assert not H.eval('ProfessionCDTrackerDB.linked.Sy')
-assert H.eval('fontstrings[1].text').index("Guild") < H.eval('fontstrings[1].text').index("Sy")
+assert H.eval('fontstrings[1].text').index("Guild") < H.eval('fontstrings[1].text').index("Sy")  # still the guild view
 H.execute('SlashCmdList.PROFCD("add Hunter")')  # own character: refused, not linked
 assert not H.eval('ProfessionCDTrackerDB.linked.Hunter')
 
