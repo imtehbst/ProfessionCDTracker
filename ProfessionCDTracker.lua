@@ -158,9 +158,11 @@ btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 btn:RegisterForDrag("LeftButton")
 btn:SetHighlightTexture("Interface/Minimap/UI-Minimap-ZoomButton-Highlight")
 local bg = btn:CreateTexture(nil, "BACKGROUND")
-bg:SetTexture("Interface/Minimap/UI-Minimap-Background"); bg:SetSize(20, 20); bg:SetPoint("CENTER")
+-- the ring texture sits in the top-left of its canvas, so bg/icon use the usual
+-- minimap-button offsets (as LibDBIcon does) instead of CENTER
+bg:SetTexture("Interface/Minimap/UI-Minimap-Background"); bg:SetSize(20, 20); bg:SetPoint("TOPLEFT", 7, -5)
 local icon = btn:CreateTexture(nil, "ARTWORK")
-icon:SetSize(22, 22); icon:SetPoint("CENTER")
+icon:SetSize(18, 18); icon:SetPoint("TOPLEFT", 7, -6)
 icon:SetTexture("Interface/AddOns/ProfessionCDTracker/shark") -- the Grumpy Shark (shark.tga, 64x64)
 local border = btn:CreateTexture(nil, "OVERLAY")
 border:SetTexture("Interface/Minimap/MiniMap-TrackingBorder"); border:SetSize(53, 53); border:SetPoint("TOPLEFT")
