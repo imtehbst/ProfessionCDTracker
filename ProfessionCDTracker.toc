@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Profession CD Tracker
 ## Notes: Tracks profession cooldowns (Mooncloth, Salt Shaker, Dedicated Study, transmutes) on all your characters and shares them with guildies who have it. /profcd
-## Version: 1.12
+## Version: 1.13
 ## SavedVariables: ProfessionCDTrackerDB
 
 ProfessionCDTracker.lua
