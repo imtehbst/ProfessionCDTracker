@@ -15,7 +15,7 @@ local function obj()
   return setmetatable(o, { __index = function(t, k) return function(self, ...)
     if k == "RegisterEvent" or k == "RegisterUnitEvent" then events[...] = true end
     if k == "SetScript" then local name, fn = ...; rawset(t, "_" .. name, fn) end
-    if k == "CreateFontString" then return obj() end
+    if k == "CreateFontString" then fontstring = obj(); return fontstring end
     if k == "SetText" then rawset(t, "text", ...) end
     if k == "GetStringWidth" or k == "GetStringHeight" then return 10 end
     if k == "IsShown" then return true end
@@ -75,6 +75,23 @@ def deliver(src, dst, sender):
 A = client("Styles", 'CD = { [18560] = { 500, 100000 } }')
 assert A.eval('ProfessionCDTrackerDB.chars["Styles-WildGrowth"].Mooncloth') == 1100000
 assert A.eval('ProfessionCDTrackerDB.mine["Styles-WildGrowth"]') is True
+
+# the window shows its heading and A's cooldown
+assert "Profession cooldowns" in A.eval("fontstring.text") and "Mooncloth" in A.eval("fontstring.text")
+
+# --- a blank realm name at login (seen in game: window came up empty) must not break it
+for setup in ['GetNormalizedRealmName = function() return "" end',
+              'GetNormalizedRealmName = nil; GetRealmName = function() return "" end']:
+    X = lupa.LuaRuntime(unpack_returned_tuples=True); X.execute(MOCK); X.globals().PLAYER = "Solo"
+    X.execute(setup); X.execute(ADDON); X.execute('fire("PLAYER_LOGIN")')
+    X.execute('CD[18560] = { CLOCK, 1000 }; fire("SPELL_UPDATE_COOLDOWN")')
+    t = X.eval("fontstring.text")
+    assert "error" not in t and "Solo" in t and "Mooncloth" in t, t
+
+# a secret value from the cooldown API is skipped, not a Lua error
+S = client("Secret", 'C_Spell.GetSpellCooldown = function() return { startTime = setmetatable({}, { __lt = function() error("secret") end }), duration = 5 } end')
+S.execute('fire("SPELL_UPDATE_COOLDOWN")')
+assert "error" not in S.eval("fontstring.text")
 
 B = client("Guildie")
 

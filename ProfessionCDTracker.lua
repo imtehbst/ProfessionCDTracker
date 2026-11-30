@@ -29,9 +29,13 @@ text:SetPoint("TOPLEFT", 8, -8); text:SetJustifyH("LEFT")
 
 -- Seconds left from a (start, duration) pair, or nil when there is no real cooldown
 local function Left(start, duration)
-  if type(start) == "number" and type(duration) == "number" and start > 0 and duration > 2 then
-    return start + duration - GetTime()
-  end
+  -- pcall: Forever can hand back secret values, which error when compared
+  local ok, left = pcall(function()
+    if type(start) == "number" and type(duration) == "number" and start > 0 and duration > 2 then
+      return start + duration - GetTime()
+    end
+  end)
+  if ok then return left end
 end
 
 local function SpellLeft(id)
@@ -74,15 +78,15 @@ local function Sorted(t)
   return keys
 end
 
-local function Refresh()
-  local now, realm = time(), "%-" .. me:match("%-(.+)$"):gsub("%p", "%%%0") .. "$"
+local function Draw()
+  local now = time()
   local lines = { "|cffd0a0ffProfession cooldowns|r" }
   local function Section(title, mine)
     local first = true
     for _, char in ipairs(Sorted(db.chars)) do
       if (db.mine[char] or false) == mine and next(db.chars[char]) then
         if first then lines[#lines + 1] = "|cff999999" .. title .. "|r"; first = false end
-        lines[#lines + 1] = "|cffffd100" .. char:gsub(realm, "") .. "|r"
+        lines[#lines + 1] = "|cffffd100" .. char:match("^[^-]+") .. "|r"
         for _, name in ipairs(Sorted(db.chars[char])) do
           lines[#lines + 1] = "   " .. Label(name) .. ":  " .. Fmt(db.chars[char][name] - now)
         end
@@ -94,6 +98,15 @@ local function Refresh()
   if #lines == 1 then lines[2] = "|cff999999No cooldown seen yet|r" end
   text:SetText(table.concat(lines, "\n"))
   f:SetSize(math.max(140, text:GetStringWidth() + 16), text:GetStringHeight() + 16)
+end
+
+-- A Lua error shows in the window instead of leaving it blank (WoW hides errors by default)
+local function Refresh()
+  local ok, err = pcall(Draw)
+  if not ok then
+    text:SetText("|cffff4040ProfCD error:|r\n" .. tostring(err))
+    f:SetSize(math.max(140, text:GetStringWidth() + 16), text:GetStringHeight() + 16)
+  end
 end
 
 -- Guild sync ------------------------------------------------------------------------
@@ -191,7 +204,10 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   if event == "CHAT_MSG_ADDON" then
     if db and a1 == PREFIX and a3 == "GUILD" then Receive(a2, a4) end
   elseif event == "PLAYER_LOGIN" then
-    me = UnitName("player") .. "-" .. ((GetNormalizedRealmName and GetNormalizedRealmName()) or GetRealmName():gsub("[%s%-]", ""))
+    -- the realm name can come back blank at login; then key by name alone
+    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+    if not realm or realm == "" then realm = (GetRealmName() or ""):gsub("[%s%-]", "") end
+    me = UnitName("player") .. (realm ~= "" and "-" .. realm or "")
     ProfessionCDTrackerDB = ProfessionCDTrackerDB or {}
     db = ProfessionCDTrackerDB
     db.chars = db.chars or {}
@@ -204,7 +220,9 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     end
     C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     if db.hidden then f:Hide() end
-    Check(); Refresh()
+    local ok, err = pcall(Check)
+    Refresh()
+    if not ok then print("|cffd0a0ffProfCD:|r couldn't read cooldowns: " .. tostring(err)) end
     C_Timer.NewTicker(30, Refresh)
     C_Timer.NewTicker(1.1, Pump)
     C_Timer.After(10, function() -- guild roster is ready by then
