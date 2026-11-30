@@ -87,8 +87,8 @@ D = client("Sy", 'ProfessionCDTrackerDB = { chars = { ["Sy-"] = { Mooncloth = 13
 assert D.eval('ProfessionCDTrackerDB.chars["Sy-"]') is None
 assert D.eval('ProfessionCDTrackerDB.chars["Sy"].Mooncloth') == 1300000
 assert D.eval('ProfessionCDTrackerDB.chars["Sy"]["Dedicated Study"]') == 1080000
-assert D.eval('ProfessionCDTrackerDB.chars["Pal"].Mooncloth') == 1010000
-assert D.eval('ProfessionCDTrackerDB.mine["Sy"]') is True and D.eval('ProfessionCDTrackerDB.ignore["Gone"]') is True
+assert D.eval('ProfessionCDTrackerDB.chars["Pal-WildGrowth"].Mooncloth') == 1010000  # first name + surname: kept
+assert D.eval('ProfessionCDTrackerDB.mine["Sy"]') is True and D.eval('ProfessionCDTrackerDB.ignore["Gone-WildGrowth"]') is True
 assert D.eval("fontstring.text").count("Sy") == 1, D.eval("fontstring.text")
 
 # the window shows its heading and A's cooldown
@@ -208,12 +208,31 @@ assert not H.eval('ProfessionCDTrackerDB.linked.Hunter')
 
 # "Sy second" (name + realm) is stored as Sy, and an old bad entry is fixed at login
 N = client("Hunt")
-N.execute('SlashCmdList.PROFCD("add Sy second")')
-assert N.eval('ProfessionCDTrackerDB.linked.Sy') is True and N.eval('ProfessionCDTrackerDB.linked["Sy second"]') is None
-N2 = client("Hunt", 'ProfessionCDTrackerDB = { linked = { ["Sy second"] = true } }')
-assert N2.eval('ProfessionCDTrackerDB.linked.Sy') is True and N2.eval('ProfessionCDTrackerDB.linked["Sy second"]') is None
+N.execute('SlashCmdList.PROFCD("add sy second")')
+assert N.eval('ProfessionCDTrackerDB.linked["Sy-Second"]') is True and N.eval('ProfessionCDTrackerDB.linked.Sy') is None
+N2 = client("Hunt", 'ProfessionCDTrackerDB = { linked = { ["Sy second"] = true } }')  # 1.15/1.16 save
+assert N2.eval('ProfessionCDTrackerDB.linked["Sy-Second"]') is True and N2.eval('ProfessionCDTrackerDB.linked["Sy second"]') is None
 N2.execute('SlashCmdList.PROFCD("remove Sy-Second")')
-assert N2.eval('ProfessionCDTrackerDB.linked.Sy') is None
+assert N2.eval('next(ProfessionCDTrackerDB.linked)') is None
+
+# --- Forever surnames: Sy First and Sy Second are different players
+SF = client("Sy", 'UnitName = function() return "Sy", "First" end; ProfessionCDTrackerDB = { chars = { Sy = { Mooncloth = 1200000 } }, mine = { Sy = true } }')
+assert SF.eval('ProfessionCDTrackerDB.chars["Sy-First"].Mooncloth') == 1200000  # 1.17 first-name save moves to the full name
+assert SF.eval('ProfessionCDTrackerDB.chars.Sy') is None and SF.eval('ProfessionCDTrackerDB.mine["Sy-First"]') is True
+SF.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Sy-Second;Mooncloth;3600", "GUILD", "Sy-Second")
+assert SF.eval('ProfessionCDTrackerDB.chars["Sy-Second"].Mooncloth') == 1000000 + 3600
+assert SF.eval('ProfessionCDTrackerDB.chars["Sy-First"].Mooncloth') == 1200000  # not overwritten by the other Sy
+SF.execute('SlashCmdList.PROFCD("guild")')
+w = SF.eval('fontstrings[1].text')
+assert "Sy First" in w and "Sy Second" in w and w.index("Sy First") < w.index("Guild") < w.index("Sy Second"), w
+
+# a hunter linked to "Sy" by first name (1.17) with an old first-name copy: the full name replaces it
+HL = client("Hunter", 'ProfessionCDTrackerDB = { linked = { Sy = true }, chars = { Sy = { Mooncloth = 1050000 } } }')
+HL.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Sy-Second;Mooncloth;90000", "GUILD", "Sy-Second")
+assert HL.eval('ProfessionCDTrackerDB.chars.Sy') is None
+assert HL.eval('ProfessionCDTrackerDB.chars["Sy-Second"].Mooncloth') == 1000000 + 90000
+box = HL.eval('fontstrings[2].text')
+assert box.count("Sy") == 1 and "Sy Second" in box and "waiting" not in box, box  # one row, under My characters
 
 # login chat message lists only this account's ready cooldowns, not guildies'
 L = client("Me", 'ProfessionCDTrackerDB = { chars = { Me = { Mooncloth = 10 }, Pal = { Mooncloth = 10 } }, mine = { Me = true } }')

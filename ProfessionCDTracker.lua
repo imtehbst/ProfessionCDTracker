@@ -9,10 +9,18 @@ local DEFAULT_CD = { Mooncloth = 4 * 86400, ["Dedicated Study"] = 23 * 3600 }
 local NO_CD = { ["Transmute: Elemental Fire"] = true }
 local PREFIX = "ProfCD"
 local MAX_AGE = 30 * 86400     -- entries READY for longer than this are dropped
--- Characters are keyed by name alone: Forever's realm name is sometimes blank, which
--- made the same character show twice ("Sy-" and "Sy").
--- shortcut: two guildies with the same name on different realms would share a row; key by realm again if that ever happens.
-local function Short(name) return name and name:match("^[^-]+") end
+-- Forever characters have a first name and a surname (UnitName returns both, as RXP and
+-- Questie use), and two players can share a first name, so characters are keyed
+-- "First-Surname" ("Sy-Second"). A character with no surname is just "Sy".
+local function Cap(s) return s:sub(1, 1):upper() .. s:sub(2):lower() end
+-- What the user typed ("sy second", "Sy-Second", "Sy") as a key
+local function Key(text)
+  local first, last = text:match("^%s*([^%s%-]+)[%s%-]*([^%s%-]*)")
+  if not first then return nil end
+  return last ~= "" and Cap(first) .. "-" .. Cap(last) or Cap(first)
+end
+local function First(char) return char:match("^[^-]+") end
+local function Display(char) return (char:gsub("%-", " ")) end
 local me -- this character's name (set at login)
 local db -- ProfessionCDTrackerDB
 local queue, queued = {}, {}   -- entries waiting to be sent to the guild
@@ -96,7 +104,8 @@ end
 
 -- "My characters" = this account's plus the ones added with /profcd add (e.g. alts on
 -- another account; their cooldowns arrive by guild sync)
-local function IsMine(char) return db.mine[char] or db.linked[char] end
+-- (a link by first name only, "Sy", covers every Sy)
+local function IsMine(char) return db.mine[char] or db.linked[char] or db.linked[First(char)] end
 
 -- The list as text lines; used by the window, the tooltip and (onlyMine) the always-on box
 local function Lines(onlyMine)
@@ -105,13 +114,21 @@ local function Lines(onlyMine)
   local function Section(title, mine)
     local names = {}
     for char in pairs(db.chars) do names[char] = true end
-    if mine then for char in pairs(db.linked) do names[char] = true end end
+    if mine then -- linked characters with no cooldowns yet still show, as "waiting"
+      for link in pairs(db.linked) do
+        local seen = false
+        for char, cds in pairs(db.chars) do
+          if next(cds) and (char == link or First(char) == link) then seen = true end
+        end
+        if not seen then names[link] = true end
+      end
+    end
     local first = true
     for _, char in ipairs(Sorted(names)) do
       local cds = db.chars[char] or {}
       if (IsMine(char) and true or false) == mine and (next(cds) or db.linked[char]) then
         if first then lines[#lines + 1] = "|cff999999" .. title .. "|r"; first = false end
-        lines[#lines + 1] = "|cffffd100" .. char:match("^[^-]+") .. "|r"
+        lines[#lines + 1] = "|cffffd100" .. Display(char) .. "|r"
         for _, name in ipairs(Sorted(cds)) do
           lines[#lines + 1] = "   " .. Label(name) .. ":  " .. Fmt(cds[name] - now)
         end
@@ -266,17 +283,25 @@ local function Unqueue(key)
 end
 
 local function Receive(text, sender)
-  if Short(sender) == me then return end
+  if sender == me then return end
   if text == "H" then
     -- answer a hello after a random pause so a whole guild doesn't reply at once
     C_Timer.After(1 + math.random() * 4, function() QueueAll(false) end)
     return
   end
   local char, name, left = text:match("^D;([^;]+);([^;]+);(%-?%d+)$")
-  left, char = tonumber(left), Short(char)
+  left = tonumber(left)
   if not left or db.mine[char] or db.ignore[char] or left < -MAX_AGE then return end
   -- time left, not a clock time: each PC's clock can be a little off
   local ready = time() + left
+  -- versions before 1.18 sent first names only ("Sy"); fold that old copy into the full name
+  -- shortcut: if a character really has no surname and shares the first name, its row merges in; key it apart if seen.
+  local old = First(char)
+  if old ~= char and db.chars[old] and not db.mine[old] then
+    db.chars[char] = db.chars[char] or {}
+    for name, t in pairs(db.chars[old]) do db.chars[char][name] = math.max(db.chars[char][name] or 0, t) end
+    db.chars[old] = nil
+  end
   db.chars[char] = db.chars[char] or {}
   local have = db.chars[char][name]
   if not have or ready > have + 60 then
@@ -324,7 +349,8 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   if event == "CHAT_MSG_ADDON" then
     if db and a1 == PREFIX and a3 == "GUILD" then Receive(a2, a4) end
   elseif event == "PLAYER_LOGIN" then
-    me = UnitName("player")
+    local firstName, surname = UnitName("player")
+    me = (type(surname) == "string" and surname ~= "") and firstName .. "-" .. surname or firstName
     ProfessionCDTrackerDB = ProfessionCDTrackerDB or {}
     db = ProfessionCDTrackerDB
     db.chars = db.chars or {}
@@ -333,28 +359,28 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     db.ids.Mooncloth = MOONCLOTH
     db.mine = db.mine or {}
     db.linked = db.linked or {}
-    for _, key in ipairs(Sorted(db.linked)) do -- (a copy of the keys) 1.15/1.16 kept "Sy second" whole; fix to the first word
-      local name = key:match("^[^%s%-]+")
-      if name and name ~= key then
-        db.linked[key] = nil
-        db.linked[name:sub(1, 1):upper() .. name:sub(2):lower()] = true
-      end
+    -- Old saves: 1.15/1.16 linked "Sy second" -> "Sy-Second"; 1.3/1.4 saved "Sy-" -> "Sy";
+    -- 1.5-1.17 saved this character by first name only -> "Sy-Second". Loops use a copy of the keys.
+    for _, key in ipairs(Sorted(db.linked)) do
+      local fixed = Key(key)
+      if fixed and fixed ~= key then db.linked[key] = nil; db.linked[fixed] = true end
     end
-    -- 1.3/1.4 saved "Name-Realm" or "Name-": merge into plain names, keeping the later end time
-    for _, t in ipairs({ db.chars, db.mine, db.ignore }) do
-      for _, key in ipairs(Sorted(t)) do -- a copy of the keys: we add keys while looping
-        local short = Short(key)
-        if short ~= key then
-          if t == db.chars then
-            local into = t[short] or {}
-            for name, ready in pairs(t[key]) do into[name] = math.max(into[name] or 0, ready) end
-            t[short] = into
-          else
-            t[short] = t[short] or t[key]
-          end
-          t[key] = nil
-        end
+    local function Rekey(t, old, new)
+      if t == db.chars then
+        local into = t[new] or {}
+        for name, ready in pairs(t[old]) do into[name] = math.max(into[name] or 0, ready) end
+        t[new] = into
+      else
+        t[new] = t[new] or t[old]
       end
+      t[old] = nil
+    end
+    local wasMe = db.mine[firstName] and me ~= firstName
+    for _, t in ipairs({ db.chars, db.mine, db.ignore }) do
+      for _, key in ipairs(Sorted(t)) do
+        if key:sub(-1) == "-" then Rekey(t, key, key:sub(1, -2)) end
+      end
+      if wasMe and t[firstName] ~= nil then Rekey(t, firstName, me) end
     end
     for _, cds in pairs(db.chars) do -- drop long-stale entries so gossip doesn't grow forever
       for name, ready in pairs(cds) do if ready < time() - MAX_AGE then cds[name] = nil end end
@@ -376,7 +402,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     local ready = {} -- login message: My characters only
     for _, char in ipairs(Sorted(db.chars)) do
       for _, name in ipairs(IsMine(char) and Sorted(db.chars[char]) or {}) do
-        if db.chars[char][name] <= time() then ready[#ready + 1] = char:match("^[^-]+") .. " " .. Label(name) end
+        if db.chars[char][name] <= time() then ready[#ready + 1] = Display(char) .. " " .. Label(name) end
       end
     end
     if #ready > 0 then print("|cffd0a0ffProfCD:|r ready: " .. table.concat(ready, ", ")) end
@@ -399,27 +425,33 @@ SLASH_PROFCD2 = "/mooncd"
 SlashCmdList.PROFCD = function(msg)
   local cmd, arg = msg:match("^(%S*)%s*(.-)$")
   cmd = cmd:lower()
-  if cmd == "add" or cmd == "remove" then
-    arg = arg:match("^[^%s%-]+") or "" -- "Sy Second" / "Sy-Second": the name is the first word
+  local key = Key(arg) -- "Sy Second" / "sy-second" -> "Sy-Second"; "Sy" stays "Sy"
+  if key then -- use the saved spelling if we know the character
+    for char in pairs(db.chars) do if char:lower() == key:lower() then key = char end end
   end
-  if (cmd == "add" or cmd == "remove") and arg ~= "" then
-    -- use the saved spelling if we know the character, else "Name" capitalised like WoW does
-    local key = arg:sub(1, 1):upper() .. arg:sub(2):lower()
-    for char in pairs(db.chars) do if char:lower() == arg:lower() then key = char end end
+  if (cmd == "add" or cmd == "remove") and key then
     if cmd == "add" then
-      if db.mine[key] or key:lower() == me:lower() then print("|cffd0a0ffProfCD:|r " .. key .. " is already on this account") return end
+      if db.mine[key] or key:lower() == me:lower() then print("|cffd0a0ffProfCD:|r " .. Display(key) .. " is already on this account") return end
       db.linked[key] = true
       db.ignore[key] = nil
-      print("|cffd0a0ffProfCD:|r added " .. key .. " to My characters; cooldowns arrive by guild sync")
+      print("|cffd0a0ffProfCD:|r added " .. Display(key) .. " to My characters; cooldowns arrive by guild sync")
+      if not key:find("-", 1, true) then
+        print("|cffd0a0ffProfCD:|r (that covers every " .. key .. "; add the surname too, e.g. /profcd add " .. key .. " Second, if two share the name)")
+      end
       if not db.chars[key] and IsInGuild() then Send("H") end -- ask now instead of at next login
     else
-      db.linked[key] = nil
-      print("|cffd0a0ffProfCD:|r removed " .. key .. " from My characters")
+      -- "Sy" alone removes every Sy link; "Sy Second" only that one
+      for link in pairs(db.linked) do
+        if link:lower() == key:lower() or (not key:find("-", 1, true) and First(link):lower() == key:lower()) then
+          db.linked[link] = nil
+          print("|cffd0a0ffProfCD:|r removed " .. Display(link) .. " from My characters")
+        end
+      end
     end
     Refresh()
-  elseif cmd == "forget" and arg ~= "" then
+  elseif cmd == "forget" and key then
     for char in pairs(db.chars) do
-      if char:lower() == arg:lower() then
+      if char:lower() == key:lower() then
         db.chars[char] = nil
         db.mine[char] = nil
         db.linked[char] = nil

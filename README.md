@@ -36,7 +36,7 @@ Run it after you quit WoW, or let Windows run it every few minutes (it does noth
 - `/profcd guild` opens the complete list, with everyone in the guild. Drag the window by its title bar to move it.
 - Drag the minimap button to move it around the minimap. `/profcd minimap` hides or shows it.
 - **Always-on box:** right-click the minimap button (or `/profcd pin`) to keep **My characters** on screen as plain text (no box). Do it again to turn it off. It stays on or off across logins; drag it to move it.
-- `/profcd add <name>` puts a character in **My characters**, e.g. your alt on another WoW account (it must be in the guild; its cooldowns arrive by guild sync). `/profcd remove <name>` takes it off. Everyone sets up their own list.
+- `/profcd add <name>` puts a character in **My characters**, e.g. your alt on another WoW account (it must be in the guild; its cooldowns arrive by guild sync). `/profcd remove <name>` takes it off. Everyone sets up their own list. Use the first name and surname (`/profcd add Sy Second`); a first name alone (`/profcd add Sy`) covers every character with that first name.
 - `/profcd sync` asks the guild again.
 - `/profcd forget <name>` removes a character. Gossip from guildies won't bring it back.
 - `/profcd reset` puts the window and the minimap button back where they started.
