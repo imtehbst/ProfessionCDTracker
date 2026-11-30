@@ -123,13 +123,10 @@ end
 
 -- Optional always-on box (the original look): see-through, draggable, remembered across logins.
 -- Right-click the minimap button or /profcd pin turns it on/off.
-local box = CreateFrame("Frame", "ProfessionCDTrackerBox", UIParent, "BackdropTemplate")
+-- Just text, no background or border (user asked); the text's shadow keeps it readable.
+local box = CreateFrame("Frame", "ProfessionCDTrackerBox", UIParent)
 box:SetSize(200, 40)
 box:SetPoint("CENTER", UIParent, "CENTER", 0, 200)
-box:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-  edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 12,
-  insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-box:SetBackdropColor(0, 0, 0, 0.75)
 box:SetMovable(true); box:EnableMouse(true); box:SetClampedToScreen(true)
 box:RegisterForDrag("LeftButton")
 box:SetScript("OnDragStart", box.StartMoving)
