@@ -1,5 +1,5 @@
--- MoonclothCD: remembers when each character's profession cooldowns end (account-wide)
--- and lists them all in one small movable window. /mooncd toggles it.
+-- ProfessionCDTracker: remembers when each character's profession cooldowns end (account-wide)
+-- and lists them all in one small movable window. /profcd (or /mooncd) toggles it.
 -- Tracks Mooncloth, the Salt Shaker, Dedicated Study (Legacy talent) and every transmute.
 -- Guild sync: everyone with the addon passes on every cooldown they know (newest wins),
 -- so guildies, and your other account's characters, show up even after they log off.
@@ -7,13 +7,13 @@ local MOONCLOTH = 18560
 local SALT_SHAKER = 15846      -- item; its cooldown is an item cooldown
 local DEFAULT_CD = { Mooncloth = 4 * 86400, ["Dedicated Study"] = 23 * 3600 }
 local NO_CD = { ["Transmute: Elemental Fire"] = true }
-local PREFIX = "MoonCD"
+local PREFIX = "ProfCD"
 local MAX_AGE = 30 * 86400     -- entries READY for longer than this are dropped
 local me -- "Name-Realm" as addon messages name the sender (set at login)
-local db -- MoonclothCDDB
+local db -- ProfessionCDTrackerDB
 local queue, queued = {}, {}   -- entries waiting to be sent to the guild
 
-local f = CreateFrame("Frame", "MoonclothCDFrame", UIParent, "BackdropTemplate")
+local f = CreateFrame("Frame", "ProfessionCDTrackerFrame", UIParent, "BackdropTemplate")
 f:SetSize(200, 40)
 f:SetPoint("CENTER", UIParent, "CENTER", 0, 200)
 f:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background",
@@ -192,23 +192,13 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     if db and a1 == PREFIX and a3 == "GUILD" then Receive(a2, a4) end
   elseif event == "PLAYER_LOGIN" then
     me = UnitName("player") .. "-" .. ((GetNormalizedRealmName and GetNormalizedRealmName()) or GetRealmName():gsub("[%s%-]", ""))
-    MoonclothCDDB = MoonclothCDDB or {}
-    db = MoonclothCDDB
+    ProfessionCDTrackerDB = ProfessionCDTrackerDB or {}
+    db = ProfessionCDTrackerDB
     db.chars = db.chars or {}
     db.ids = db.ids or {}
     db.ignore = db.ignore or {}
     db.ids.Mooncloth = MOONCLOTH
-    if not db.mine then -- 1.0/1.1: every saved character was this account's; realm kept its spaces
-      db.mine = {}
-      local old = db.chars
-      db.chars = {}
-      for char, v in pairs(old) do
-        local realm = (char:match("%-(.+)$") or ""):gsub("[%s%-]", "")
-        local key = char:match("^[^-]+") .. "-" .. realm
-        db.chars[key] = type(v) == "number" and { Mooncloth = v } or v -- 1.0 saved one number
-        db.mine[key] = true
-      end
-    end
+    db.mine = db.mine or {}
     for _, cds in pairs(db.chars) do -- drop long-stale entries so gossip doesn't grow forever
       for name, ready in pairs(cds) do if ready < time() - MAX_AGE then cds[name] = nil end end
     end
@@ -227,7 +217,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
         if db.chars[char][name] <= time() then ready[#ready + 1] = char:match("^[^-]+") .. " " .. Label(name) end
       end
     end
-    if #ready > 0 then print("|cffd0a0ffMoonclothCD:|r ready: " .. table.concat(ready, ", ")) end
+    if #ready > 0 then print("|cffd0a0ffProfCD:|r ready: " .. table.concat(ready, ", ")) end
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
     -- spellID can be a secret value in combat on Forever; pcall keeps it safe
     local ok, name = pcall(SpellName, spellID)
@@ -242,8 +232,9 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   end
 end)
 
-SLASH_MOONCLOTHCD1 = "/mooncd"
-SlashCmdList.MOONCLOTHCD = function(msg)
+SLASH_PROFCD1 = "/profcd"
+SLASH_PROFCD2 = "/mooncd"
+SlashCmdList.PROFCD = function(msg)
   local cmd, arg = msg:match("^(%S*)%s*(.-)$")
   if cmd == "forget" and arg ~= "" then
     for char in pairs(db.chars) do
@@ -251,19 +242,19 @@ SlashCmdList.MOONCLOTHCD = function(msg)
         db.chars[char] = nil
         db.mine[char] = nil
         db.ignore[char] = true -- so guildies passing it on don't bring it back
-        print("|cffd0a0ffMoonclothCD:|r forgot " .. char)
+        print("|cffd0a0ffProfCD:|r forgot " .. char)
       end
     end
     Refresh()
   elseif cmd == "sync" then
     QueueAll(true)
-    if Send("H") then print("|cffd0a0ffMoonclothCD:|r asked the guild for cooldowns") end
+    if Send("H") then print("|cffd0a0ffProfCD:|r asked the guild for cooldowns") end
   elseif cmd == "reset" then
     f:ClearAllPoints(); f:SetPoint("CENTER", UIParent, "CENTER", 0, 200); f:Show()
     db.hidden = nil
   else
     f:SetShown(not f:IsShown())
     db.hidden = not f:IsShown() or nil
-    print("|cffd0a0ffMoonclothCD:|r /mooncd = show/hide, /mooncd sync = ask the guild again, /mooncd forget <name>, /mooncd reset = move back to centre")
+    print("|cffd0a0ffProfCD:|r /profcd = show/hide, /profcd sync = ask the guild again, /profcd forget <name>, /profcd reset = move back to centre")
   end
 end

@@ -1,7 +1,0 @@
-## Interface: 16001
-## Title: MoonclothCD
-## Notes: Tracks profession cooldowns (Mooncloth, Salt Shaker, Dedicated Study, transmutes) on all your characters and shares them with guildies who have it. /mooncd
-## Version: 1.2
-## SavedVariables: MoonclothCDDB
-
-MoonclothCD.lua

@@ -1,4 +1,4 @@
-# MoonclothCD
+# Profession CD Tracker
 
 A WoW Forever addon (Interface 16001) that tracks profession cooldowns on all your characters and shares them with your guild.
 
@@ -22,17 +22,17 @@ Everyone in your guild with the addon shares what they know over hidden addon me
 
 ## Commands
 
-- `/mooncd` shows or hides the window. Drag it to move it.
-- `/mooncd sync` asks the guild again.
-- `/mooncd forget <name>` removes a character. Gossip from guildies won't bring it back.
-- `/mooncd reset` puts the window back in the middle of the screen.
+- `/profcd` (or `/mooncd`) shows or hides the window. Drag it to move it.
+- `/profcd sync` asks the guild again.
+- `/profcd forget <name>` removes a character. Gossip from guildies won't bring it back.
+- `/profcd reset` puts the window back in the middle of the screen.
 
 A cooldown shows up after you use it once with the addon installed. Mooncloth, the Salt Shaker and anything already used once are also picked up at login.
 
 ## Install
 
-Download the ZIP, then copy `MoonclothCD.lua` and `MoonclothCD.toc` into a folder named `MoonclothCD` in `World of Warcraft\_forever_\Interface\AddOns`. The folder must be called exactly `MoonclothCD`.
+Download the ZIP, then copy `ProfessionCDTracker.lua` and `ProfessionCDTracker.toc` into a folder named `ProfessionCDTracker` in `World of Warcraft\_forever_\Interface\AddOns`. The folder must be called exactly `ProfessionCDTracker`.
 
 ## Self-check
 
-`python tests/test_sync.py` (needs `pip install lupa`) loads the addon in fake WoW clients and checks recording, guild sync, hello replies, forget and save migration.
+`python tests/test_sync.py` (needs `pip install lupa`) loads the addon in fake WoW clients and checks recording, guild sync, hello replies and forget.
