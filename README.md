@@ -41,6 +41,7 @@ Run it after you quit WoW, or let Windows run it every few minutes (it does noth
 - `/profcd forget <name>` removes a character. Gossip from guildies won't bring it back.
 - `/profcd reset` puts the window and the minimap button back where they started.
 - `/profcd help` lists the commands.
+- `/profcd options` (or Esc > Options > AddOns > Profession CD Tracker) opens the options page: always-on box and minimap button switches, plus the full command list.
 
 A cooldown shows up after you use it once with the addon installed. Mooncloth, the Salt Shaker and anything already used once are also picked up at login.
 

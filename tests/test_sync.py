@@ -28,7 +28,12 @@ end
 UIParent = obj()
 frames, tip, UISpecialFrames, fontstrings = {}, {}, {}, {}
 Minimap, GameTooltip = obj(), obj()
-function CreateFrame(_, name) local o = obj(); frames[name] = o; frame = frame or o; return o end
+function CreateFrame(_, name) local o = obj(); if name then frames[name] = o end; frame = frame or o; return o end
+Settings = {
+  RegisterCanvasLayoutCategory = function(p, n) optionsPanel = p; return { GetID = function() return n end } end,
+  RegisterAddOnCategory = function() end,
+  OpenToCategory = function(id) openedOptions = id end,
+}
 function UnitName() return PLAYER end
 function GetRealmName() return "Wild Growth" end
 function GetNormalizedRealmName() return "WildGrowth" end
@@ -238,5 +243,13 @@ assert box.count("Sy") == 1 and "Sy Second" in box and "waiting" not in box, box
 L = client("Me", 'ProfessionCDTrackerDB = { chars = { Me = { Mooncloth = 10 }, Pal = { Mooncloth = 10 } }, mine = { Me = true } }')
 msg = " ".join(L.eval('printed')[i] for i in range(1, len(L.eval('printed')) + 1))
 assert "Me Mooncloth" in msg and "Pal" not in msg, msg
+
+# options page is registered, /profcd options opens it, /profcd help lists every command
+L.execute('SlashCmdList.PROFCD("options")')
+assert L.eval('openedOptions') == "Profession CD Tracker"
+L.execute('printed = {}; SlashCmdList.PROFCD("help")')
+helptext = " ".join(L.eval('printed')[i] for i in range(1, len(L.eval('printed')) + 1))
+assert "/profcd add <name>" in helptext and "/profcd options" in helptext, helptext
+L.execute('optionsPanel._OnShow()')  # checkboxes read the saved settings without erroring
 
 print("ProfessionCDTracker self-check: all passed")

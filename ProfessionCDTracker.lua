@@ -241,7 +241,7 @@ btn:SetScript("OnEnter", function(s)
   local ok, lines = pcall(Lines, true)
   for _, line in ipairs(ok and lines or { tostring(lines) }) do GameTooltip:AddLine(line, 1, 1, 1) end
   GameTooltip:AddLine("|cff999999Click: open window   Right-click: always-on box on/off   Drag: move|r")
-  GameTooltip:AddLine("|cff999999/profcd guild: everyone in the guild|r")
+  GameTooltip:AddLine("|cff999999/profcd guild: everyone in the guild   /profcd options: options + commands|r")
   GameTooltip:Show()
 end)
 btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -420,6 +420,59 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   end
 end)
 
+-- Options page: Esc > Options > AddOns > Profession CD Tracker (or /profcd options).
+-- Two switches plus the command list, shared with /profcd help.
+local COMMANDS = {
+  { "/profcd", "open/close the window (My characters)" },
+  { "/profcd guild", "everyone in the guild" },
+  { "/profcd add <name>", "put a character in My characters, e.g. /profcd add Sy Second" },
+  { "/profcd remove <name>", "take it off again" },
+  { "/profcd forget <name>", "delete a character's cooldowns for good" },
+  { "/profcd sync", "ask the guild for cooldowns now" },
+  { "/profcd pin", "always-on box on/off (or right-click the minimap button)" },
+  { "/profcd minimap", "hide/show the minimap button" },
+  { "/profcd reset", "move the window, box and button back" },
+  { "/profcd options", "open this options page" },
+  { "/profcd help", "this list in chat" },
+}
+local panel = CreateFrame("Frame")
+panel.name = "Profession CD Tracker"
+local head = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+head:SetPoint("TOPLEFT", 16, -16); head:SetText("Profession CD Tracker")
+local function CheckBox(label, y, get, set)
+  local c = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  c:SetPoint("TOPLEFT", 16, y)
+  local t = c.Text or c.text
+  if type(t) == "table" then t:SetText(label) end
+  c:SetScript("OnClick", function(s) set(s:GetChecked() and true or false) end)
+  c.get = get
+  return c
+end
+local checks = {
+  CheckBox("Always-on box on screen", -50, function() return db.pinned end, SetPinned),
+  CheckBox("Minimap button", -80, function() return not db.hideButton end,
+    function(on) db.hideButton = not on or nil; btn:SetShown(on) end),
+}
+panel:SetScript("OnShow", function() for _, c in ipairs(checks) do c:SetChecked(db and c.get() and true or false) end end)
+local cmdHead = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+cmdHead:SetPoint("TOPLEFT", 20, -125); cmdHead:SetText("Commands")
+local rows = {}
+for _, row in ipairs(COMMANDS) do rows[#rows + 1] = "|cffffd100" .. row[1] .. "|r   " .. row[2] end
+local cmdText = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+cmdText:SetPoint("TOPLEFT", 20, -145); cmdText:SetJustifyH("LEFT"); cmdText:SetSpacing(4)
+cmdText:SetText(table.concat(rows, "\n"))
+local category
+if Settings and Settings.RegisterCanvasLayoutCategory then
+  category = Settings.RegisterCanvasLayoutCategory(panel, panel.name)
+  Settings.RegisterAddOnCategory(category)
+elseif InterfaceOptions_AddCategory then
+  InterfaceOptions_AddCategory(panel)
+end
+local function OpenOptions()
+  if category and Settings.OpenToCategory then Settings.OpenToCategory(category:GetID())
+  elseif InterfaceOptionsFrame_OpenToCategory then InterfaceOptionsFrame_OpenToCategory(panel) end
+end
+
 SLASH_PROFCD1 = "/profcd"
 SLASH_PROFCD2 = "/mooncd"
 SlashCmdList.PROFCD = function(msg)
@@ -475,7 +528,10 @@ SlashCmdList.PROFCD = function(msg)
     db.hideButton = not db.hideButton or nil
     btn:SetShown(not db.hideButton)
   elseif cmd == "help" then
-    print("|cffd0a0ffProfCD:|r /profcd = open/close (My characters), /profcd guild = everyone in the guild, /profcd add <name> / remove <name> = put a character (e.g. an alt on another account) in My characters, /profcd sync = ask the guild again, /profcd forget <name>, /profcd pin = always-on box on/off, /profcd minimap = hide/show the minimap button, /profcd reset = move window, box + button back")
+    print("|cffd0a0ffProfCD commands:|r")
+    for _, row in ipairs(COMMANDS) do print("  |cffffd100" .. row[1] .. "|r  " .. row[2]) end
+  elseif cmd == "options" then
+    OpenOptions()
   else
     Toggle(false)
   end
