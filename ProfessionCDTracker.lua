@@ -9,6 +9,8 @@ local DEFAULT_CD = { Mooncloth = 4 * 86400, ["Dedicated Study"] = 23 * 3600 }
 local NO_CD = { ["Transmute: Elemental Fire"] = true }
 local PREFIX = "ProfCD"
 local MAX_AGE = 30 * 86400     -- entries READY for longer than this are dropped
+local MAX_LEFT = 7 * 86400     -- no tracked cooldown is longer (Mooncloth 4d); more = bad data, ignored
+local WRAP = 2 ^ 32 / 1000     -- WoW's ms timer wraps every ~49.7 days
 -- Forever characters have a first name and a surname (UnitName returns both, as RXP and
 -- Questie use), and two players can share a first name, so characters are keyed
 -- "First-Surname" ("Sy-Second"). A character with no surname is just "Sy".
@@ -56,6 +58,8 @@ local function Left(start, duration)
   -- pcall: Forever can hand back secret values, which error when compared
   local ok, left = pcall(function()
     if type(start) == "number" and type(duration) == "number" and start > 0 and duration > 2 then
+      -- a cooldown started before the PC rebooted comes back one timer wrap in the future
+      if start > GetTime() then start = start - WRAP end
       return start + duration - GetTime()
     end
   end)
@@ -291,7 +295,7 @@ local function Receive(text, sender)
   end
   local char, name, left = text:match("^D;([^;]+);([^;]+);(%-?%d+)$")
   left = tonumber(left)
-  if not left or db.mine[char] or db.ignore[char] or left < -MAX_AGE then return end
+  if not left or db.mine[char] or db.ignore[char] or left < -MAX_AGE or left > MAX_LEFT then return end
   -- time left, not a clock time: each PC's clock can be a little off
   local ready = time() + left
   -- versions before 1.18 sent first names only ("Sy"); fold that old copy into the full name
@@ -383,7 +387,9 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
       if wasMe and t[firstName] ~= nil then Rekey(t, firstName, me) end
     end
     for _, cds in pairs(db.chars) do -- drop long-stale entries so gossip doesn't grow forever
-      for name, ready in pairs(cds) do if ready < time() - MAX_AGE then cds[name] = nil end end
+      for name, ready in pairs(cds) do
+        if ready < time() - MAX_AGE or ready > time() + MAX_LEFT then cds[name] = nil end -- 1.19 and older saved timer-wrap values (49d)
+      end
     end
     C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     db.hidden = nil -- 1.x always-on box setting; the window now starts closed

@@ -252,4 +252,16 @@ helptext = " ".join(L.eval('printed')[i] for i in range(1, len(L.eval('printed')
 assert "/profcd add <name>" in helptext and "/profcd options" in helptext, helptext
 L.execute('optionsPanel._OnShow()')  # checkboxes read the saved settings without erroring
 
+# --- timer wrap (seen in game: Friend Mag's Mooncloth showed 49d 16h)
+# a cooldown started before the PC rebooted comes back with start one wrap (2^32 ms) ahead of GetTime()
+W = client("Mag", 'CD = { [18560] = { 500 - 1000 + 2^32/1000, 4 * 86400 } }')  # really cast 1000 s ago
+assert W.eval('ProfessionCDTrackerDB.chars["Mag"].Mooncloth') == 1000000 - 1000 + 4 * 86400
+# a guildie still on 1.19 sends the bad 49d value: ignored, and an old saved 49d entry is dropped at login
+G = client("Me", 'ProfessionCDTrackerDB = { chars = { Mag = { Mooncloth = 1000000 + 49 * 86400 } } }')
+assert G.eval('ProfessionCDTrackerDB.chars.Mag.Mooncloth') is None
+G.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Mooncloth;%d" % (49 * 86400), "GUILD", "Mag")
+assert G.eval('ProfessionCDTrackerDB.chars.Mag.Mooncloth') is None
+G.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Mooncloth;%d" % (3 * 86400), "GUILD", "Mag")
+assert G.eval('ProfessionCDTrackerDB.chars.Mag.Mooncloth') == 1000000 + 3 * 86400
+
 print("ProfessionCDTracker self-check: all passed")
