@@ -275,4 +275,12 @@ SY.execute('for _, t in ipairs(tickers) do if t.s == 600 then t.fn() end end; pu
 deliver(SY, HU, "Sy-Second")
 assert HU.eval('ProfessionCDTrackerDB.chars["Sy-Second"]["Dedicated Study"]') == 1000000 + 23 * 3600
 
+# /profcd sync says why it waits; a refused send (result code, no error) is reported, not "asked"
+SY.execute('printed = {}; IsInInstance = function() return true end; SlashCmdList.PROFCD("sync")')
+assert "inside an instance" in SY.eval('printed[1]'), SY.eval('printed[1]')
+SY.execute('printed = {}; IsInInstance = function() return false end; C_ChatInfo.SendAddonMessage = function() return 3 end; SlashCmdList.PROFCD("sync")')
+assert "refused" in SY.eval('printed[1]'), SY.eval('printed[1]')
+SY.execute('printed = {}; SlashCmdList.PROFCD("debug"); SlashCmdList.PROFCD("sync")')
+assert any("FAILED 3" in SY.eval('printed')[i] for i in range(1, len(SY.eval('printed')) + 1))
+
 print("ProfessionCDTracker self-check: all passed")

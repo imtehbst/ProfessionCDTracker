@@ -264,15 +264,28 @@ local function QueueAll(onlyMine)
   end
 end
 
+local function Debug(s) if db and db.debug then print("|cffd0a0ffProfCD debug:|r " .. s) end end
+
+-- Newer clients return a result code (0 = sent) instead of raising an error, so check both
 local function Send(text)
   local fn = C_ChatInfo and C_ChatInfo.SendAddonMessage or SendAddonMessage
-  return pcall(fn, PREFIX, text, "GUILD")
+  local ok, result = pcall(fn, PREFIX, text, "GUILD")
+  local sent = ok and (result == nil or result == true or result == 0)
+  Debug("send " .. text .. " -> " .. (sent and "ok" or ("FAILED " .. tostring(result))))
+  return sent
+end
+
+-- Why the queue isn't going out right now, or nil if it can
+local function Blocked()
+  if not IsInGuild() then return "not in a guild" end
+  if InCombatLockdown() then return "in combat" end
+  if IsInInstance() then return "inside an instance (sends when you leave)" end
 end
 
 -- One message a second keeps us under the game's addon-message rate limit.
 -- Forever may block addon messages in combat or instances, so wait until out.
 local function Pump()
-  if #queue == 0 or not IsInGuild() or InCombatLockdown() or IsInInstance() then return end
+  if #queue == 0 or Blocked() then return end
   local key = table.remove(queue, 1)
   queued[key] = nil
   local char, name = key:match("^(.-);(.+)$")
@@ -287,6 +300,7 @@ local function Unqueue(key)
 end
 
 local function Receive(text, sender)
+  Debug("got " .. text .. " from " .. tostring(sender))
   if sender == me then return end
   if text == "H" then
     -- answer a hello after a random pause so a whole guild doesn't reply at once
@@ -437,7 +451,8 @@ local COMMANDS = {
   { "/profcd add <name>", "put a character in My characters, e.g. /profcd add Sy Second" },
   { "/profcd remove <name>", "take it off again" },
   { "/profcd forget <name>", "delete a character's cooldowns for good" },
-  { "/profcd sync", "ask the guild for cooldowns now" },
+  { "/profcd sync", "ask the guild for cooldowns now (says why if it has to wait)" },
+  { "/profcd debug", "print every sync message sent and received" },
   { "/profcd pin", "always-on box on/off (or right-click the minimap button)" },
   { "/profcd minimap", "hide/show the minimap button" },
   { "/profcd reset", "move the window, box and button back" },
@@ -526,7 +541,13 @@ SlashCmdList.PROFCD = function(msg)
     Toggle(true)
   elseif cmd == "sync" then
     QueueAll(true)
-    if Send("H") then print("|cffd0a0ffProfCD:|r asked the guild for cooldowns") end
+    local why = Blocked()
+    if why then print("|cffd0a0ffProfCD:|r " .. #queue .. " cooldowns waiting: " .. why) return end
+    if Send("H") then print("|cffd0a0ffProfCD:|r asked the guild and sending " .. #queue .. " cooldowns")
+    else print("|cffd0a0ffProfCD:|r the game refused the message (/profcd debug shows the code)") end
+  elseif cmd == "debug" then
+    db.debug = not db.debug or nil
+    print("|cffd0a0ffProfCD:|r debug " .. (db.debug and "on: prints every message sent and received" or "off"))
   elseif cmd == "pin" then
     SetPinned(not db.pinned)
   elseif cmd == "reset" then
