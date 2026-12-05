@@ -279,7 +279,8 @@ end
 local function Blocked()
   if not IsInGuild() then return "not in a guild" end
   if InCombatLockdown() then return "in combat" end
-  if IsInInstance() then return "inside an instance (sends when you leave)" end
+  -- no instance check: seen in game, guild addon messages work inside instances, and a send the
+  -- game refuses (result code) goes back in the queue
 end
 
 -- One message a second keeps us under the game's addon-message rate limit.
@@ -290,7 +291,7 @@ local function Pump()
   queued[key] = nil
   local char, name = key:match("^(.-);(.+)$")
   local ready = db.chars[char] and db.chars[char][name]
-  if ready then Send("D;" .. char .. ";" .. name .. ";" .. (ready - time())) end
+  if ready and not Send("D;" .. char .. ";" .. name .. ";" .. (ready - time())) then Queue(char, name) end -- refused: retry later
 end
 
 local function Unqueue(key)
@@ -420,7 +421,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     C_Timer.NewTicker(600, function() QueueAll(true) end)
     C_Timer.After(10, function() -- guild roster is ready by then
       QueueAll(true)
-      if IsInGuild() and not InCombatLockdown() and not IsInInstance() then Send("H") end
+      if not Blocked() then Send("H") end
     end)
     local ready = {} -- login message: My characters only
     for _, char in ipairs(Sorted(db.chars)) do

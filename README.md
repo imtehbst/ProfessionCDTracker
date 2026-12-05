@@ -18,7 +18,7 @@ Everyone in your guild with the addon shares what they know over hidden addon me
 - When you use a cooldown, it tells the guild straight away, and repeats your characters' cooldowns every 10 minutes in case a message got lost.
 - Newest wins. Because everyone passes everything on, you see a guildie's cooldowns even if they logged off hours ago, as long as someone who saw them is online.
 - Your **second account** works the same way. Put a character from it in the guild and its alts show up on your main.
-- Messages are only sent out of combat and outside dungeons/raids, one per second. Anything new waits until you're out.
+- Messages are only sent out of combat, one per second. Anything new waits until you're out. A message the game refuses is tried again.
 
 ## Two WoW accounts on one PC
 
