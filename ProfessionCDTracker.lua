@@ -401,6 +401,9 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     if not ok then print("|cffd0a0ffProfCD:|r couldn't read cooldowns: " .. tostring(err)) end
     C_Timer.NewTicker(30, Refresh)
     C_Timer.NewTicker(1.1, Pump)
+    -- each update goes out once; a dropped send (throttle, other client on a loading screen)
+    -- left the hunter showing Sy's Dedicated Study READY for hours. Repeat ours every 10 min.
+    C_Timer.NewTicker(600, function() QueueAll(true) end)
     C_Timer.After(10, function() -- guild roster is ready by then
       QueueAll(true)
       if IsInGuild() and not InCombatLockdown() and not IsInInstance() then Send("H") end

@@ -264,4 +264,15 @@ assert G.eval('ProfessionCDTrackerDB.chars.Mag.Mooncloth') is None
 G.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Mooncloth;%d" % (3 * 86400), "GUILD", "Mag")
 assert G.eval('ProfessionCDTrackerDB.chars.Mag.Mooncloth') == 1000000 + 3 * 86400
 
+# --- a lost update (seen in game: hunter showed Sy's Dedicated Study READY, Sy showed 18h)
+# Sy's send is dropped; the 10-minute repeat sends it again and the hunter catches up
+SY = client("Sy", 'UnitName = function() return "Sy", "Second" end')
+HU = client("Hunter", 'ProfessionCDTrackerDB = { linked = { Sy = true }, chars = { ["Sy-Second"] = { ["Dedicated Study"] = 999000 } } }')
+SY.execute('CD[999] = { CLOCK, 23 * 3600 }; fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 999); runTimers(); pump()')
+assert SY.eval('#outbox') > 0
+SY.execute('outbox = {}')  # lost
+SY.execute('for _, t in ipairs(tickers) do if t.s == 600 then t.fn() end end; pump()')
+deliver(SY, HU, "Sy-Second")
+assert HU.eval('ProfessionCDTrackerDB.chars["Sy-Second"]["Dedicated Study"]') == 1000000 + 23 * 3600
+
 print("ProfessionCDTracker self-check: all passed")
