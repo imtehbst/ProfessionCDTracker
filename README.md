@@ -39,6 +39,7 @@ Run it after you quit WoW, or let Windows run it every few minutes (it does noth
 - `/profcd add <name>` puts a character in **My characters**, e.g. your alt on another WoW account (it must be in the guild; its cooldowns arrive by guild sync). `/profcd remove <name>` takes it off. Everyone sets up their own list. Use the first name and surname (`/profcd add Sy Second`); a first name alone (`/profcd add Sy`) covers every character with that first name.
 - `/profcd sync` asks the guild again, or says why it has to wait (in combat, inside an instance). `/profcd debug` prints every sync message sent and received.
 - `/profcd forget <name>` removes a character. Gossip from guildies won't bring it back.
+- `/profcd clear <cooldown>` drops one cooldown your character no longer has (e.g. `/profcd clear Dedicated Study` after dropping the talent) and tells the guild to drop it too.
 - `/profcd reset` puts the window and the minimap button back where they started.
 - `/profcd help` lists the commands.
 - `/profcd options` (or Esc > Options > AddOns > Profession CD Tracker) opens the options page: always-on box and minimap button switches, plus the full command list.

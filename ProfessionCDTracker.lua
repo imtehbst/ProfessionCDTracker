@@ -308,6 +308,15 @@ local function Receive(text, sender)
     C_Timer.After(1 + math.random() * 4, function() QueueAll(false) end)
     return
   end
+  local gone, goneName = text:match("^X;([^;]+);([^;]+)$") -- a character dropped a cooldown (/profcd clear)
+  if gone then
+    if not db.mine[gone] and db.chars[gone] and db.chars[gone][goneName] then
+      db.chars[gone][goneName] = nil
+      Unqueue(gone .. ";" .. goneName)
+      Refresh()
+    end
+    return
+  end
   local char, name, left = text:match("^D;([^;]+);([^;]+);(%-?%d+)$")
   left = tonumber(left)
   if not left or db.mine[char] or db.ignore[char] or left < -MAX_AGE or left > MAX_LEFT then return end
@@ -452,6 +461,7 @@ local COMMANDS = {
   { "/profcd add <name>", "put a character in My characters, e.g. /profcd add Sy Second" },
   { "/profcd remove <name>", "take it off again" },
   { "/profcd forget <name>", "delete a character's cooldowns for good" },
+  { "/profcd clear <cooldown>", "drop one cooldown this character no longer has, e.g. /profcd clear Dedicated Study" },
   { "/profcd sync", "ask the guild for cooldowns now (says why if it has to wait)" },
   { "/profcd debug", "print every sync message sent and received" },
   { "/profcd pin", "always-on box on/off (or right-click the minimap button)" },
@@ -537,6 +547,19 @@ SlashCmdList.PROFCD = function(msg)
         print("|cffd0a0ffProfCD:|r forgot " .. char)
       end
     end
+    Refresh()
+  elseif cmd == "clear" and arg ~= "" then
+    -- shortcut: guildies offline when the X goes out keep their copy until MAX_AGE drops it
+    local cds, hit = db.chars[me] or {}, nil
+    for name in pairs(cds) do
+      if name:lower() == arg:lower() or Label(name):lower() == arg:lower() then hit = name end
+    end
+    if not hit then print("|cffd0a0ffProfCD:|r " .. Display(me) .. " has no cooldown called " .. arg) return end
+    cds[hit] = nil
+    db.ids[hit] = nil -- don't read it back at login; casting it again starts tracking again
+    Unqueue(me .. ";" .. hit)
+    Send("X;" .. me .. ";" .. hit)
+    print("|cffd0a0ffProfCD:|r cleared " .. Label(hit) .. " from " .. Display(me) .. " (and told the guild)")
     Refresh()
   elseif cmd == "guild" then
     Toggle(true)

@@ -289,4 +289,16 @@ assert any("FAILED 3" in SY.eval('printed')[i] for i in range(1, len(SY.eval('pr
 SY.execute('pump(5); C_ChatInfo.SendAddonMessage = real; outbox = {}; pump()')
 assert any("Dedicated Study" in SY.eval('outbox')[i][2] for i in range(1, len(SY.eval('outbox')) + 1))
 
+# --- /profcd clear (seen in game: Dedicated Study talent dropped, addon still said READY)
+SY.execute('ProfessionCDTrackerDB.debug = nil; outbox = {}; printed = {}; SlashCmdList.PROFCD("clear dedicated study")')
+assert SY.eval('ProfessionCDTrackerDB.chars["Sy-Second"]["Dedicated Study"]') is None
+assert SY.eval('ProfessionCDTrackerDB.ids["Dedicated Study"]') is None
+assert "cleared" in SY.eval('printed[1]'), SY.eval('printed[1]')
+deliver(SY, HU, "Sy-Second")  # the X message removes it on the other account too
+assert HU.eval('ProfessionCDTrackerDB.chars["Sy-Second"]["Dedicated Study"]') is None
+SY.execute('for _, t in ipairs(tickers) do if t.s == 600 then t.fn() end end; pump()')
+assert not any("Dedicated Study" in SY.eval('outbox')[i][2] for i in range(1, len(SY.eval('outbox')) + 1))
+SY.execute('printed = {}; SlashCmdList.PROFCD("clear nonsense")')
+assert "no cooldown" in SY.eval('printed[1]')
+
 print("ProfessionCDTracker self-check: all passed")
