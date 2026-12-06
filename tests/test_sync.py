@@ -301,4 +301,30 @@ assert not any("Dedicated Study" in SY.eval('outbox')[i][2] for i in range(1, le
 SY.execute('printed = {}; SlashCmdList.PROFCD("clear nonsense")')
 assert "no cooldown" in SY.eval('printed[1]')
 
+# --- 1.25 command menu: left-click the minimap button, every command is a labelled button
+M = client("Styles", 'CD = { [18560] = { 500, 100000 } }')
+M.execute('''
+frames.ProfessionCDTrackerMenu.IsShown = function() return false end
+function labels() local t = {}; for i = 1, 30 do local b = frames["ProfessionCDTrackerMenuButton" .. i]; if b and b.text then t[#t + 1] = b.text end end; return table.concat(t, " | ") end
+function press(label) for i = 1, 30 do local b = frames["ProfessionCDTrackerMenuButton" .. i]; if b and b.text == label then b._OnClick(b); return true end end; error("no button " .. label .. " in " .. labels()) end
+frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "LeftButton")
+''')
+main = M.eval('labels()')
+for want in ["Show my cooldowns", "Show the whole guild's cooldowns", "Ask the guild to send cooldowns now",
+             "Show the always-on box", "Add a character to My characters...", "Clear one of my cooldowns...", "Open options"]:
+    assert want in main, main
+M.execute('press("Clear one of my cooldowns..."); printed = {}')
+assert "Clear Mooncloth" in M.eval('labels()') and "< Back" in M.eval('labels()'), M.eval('labels()')
+M.execute('press("Clear Mooncloth")')
+assert M.eval('ProfessionCDTrackerDB.chars["Styles"].Mooncloth') is None
+assert "cleared" in M.eval('printed[1]'), M.eval('printed[1]')
+# a page with nothing to pick says so, and Back returns to the main list
+M.execute('frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "LeftButton"); press("Remove a character from My characters...")')
+assert "Nobody added yet" in M.eval('labels()')
+M.execute('press("< Back")')
+assert "Show my cooldowns" in M.eval('labels()')
+# right-click still turns the always-on box on
+M.execute('frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "RightButton")')
+assert M.eval('ProfessionCDTrackerDB.pinned') is True
+
 print("ProfessionCDTracker self-check: all passed")

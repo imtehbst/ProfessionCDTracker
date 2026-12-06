@@ -8,7 +8,7 @@ It tracks:
 - **Dedicated Study** from the Legacy talents
 - **Every alchemy transmute** (each gets its own line)
 
-Nothing sits on your screen. A **minimap button** (the Grumpy Shark) shows **My characters** when you hover it, with the time left or **READY** in green. Click it to open the same list in a window (Esc or the X closes it). Guildies only show when you ask: `/profcd guild` opens the full list for the whole guild. At login, chat tells you which of your own cooldowns are ready.
+Nothing sits on your screen. A **minimap button** (the Grumpy Shark) shows **My characters** when you hover it, with the time left or **READY** in green. Click it for a **menu of buttons** for every command (show my cooldowns, guild list, sync, add/remove/forget a character, clear a cooldown, and more), so nothing has to be typed; the ones that need a name list the names as buttons. Esc closes it. Guildies only show when you ask: `/profcd guild` opens the full list for the whole guild. At login, chat tells you which of your own cooldowns are ready.
 
 ## Guild sync
 

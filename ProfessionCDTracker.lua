@@ -197,7 +197,8 @@ local function SetPinned(on)
   if on then Refresh() end
 end
 
--- Minimap button: hover for the list, click to open the window, drag to move it round the edge
+-- Minimap button: hover for the list, click for the command menu, drag to move it round the edge
+local ToggleMenu -- the command menu, built after the slash commands
 local btn = CreateFrame("Button", "ProfessionCDTrackerMinimapButton", Minimap)
 btn:SetSize(31, 31)
 btn:SetFrameStrata("MEDIUM"); btn:SetFrameLevel(8)
@@ -237,14 +238,14 @@ end)
 btn:SetScript("OnDragStop", function(s) s:SetScript("OnUpdate", nil) end)
 btn:SetScript("OnClick", function(_, button)
   if button == "RightButton" then SetPinned(not db.pinned)
-  else Toggle(false) end
+  else ToggleMenu() end
 end)
 btn:SetScript("OnEnter", function(s)
   GameTooltip:SetOwner(s, "ANCHOR_LEFT")
   GameTooltip:AddLine("|cffd0a0ffProfession cooldowns|r")
   local ok, lines = pcall(Lines, true)
   for _, line in ipairs(ok and lines or { tostring(lines) }) do GameTooltip:AddLine(line, 1, 1, 1) end
-  GameTooltip:AddLine("|cff999999Click: open window   Right-click: always-on box on/off   Drag: move|r")
+  GameTooltip:AddLine("|cff999999Click: menu   Right-click: always-on box on/off   Drag: move|r")
   GameTooltip:AddLine("|cff999999/profcd guild: everyone in the guild   /profcd options: options + commands|r")
   GameTooltip:Show()
 end)
@@ -589,4 +590,108 @@ SlashCmdList.PROFCD = function(msg)
   else
     Toggle(false)
   end
+end
+
+-- Command menu: left-click the minimap button. Every command is a button that says what it
+-- does; the ones that need a name list the names as buttons, so nothing has to be typed.
+-- Each button runs the same code as the slash command.
+local ok2, menu = pcall(CreateFrame, "Frame", "ProfessionCDTrackerMenu", UIParent, "BasicFrameTemplateWithInset")
+local plainMenu = not ok2
+if plainMenu then
+  menu = CreateFrame("Frame", "ProfessionCDTrackerMenu", UIParent, "BackdropTemplate")
+  menu:SetBackdrop({ bgFile = "Interface/DialogFrame/UI-DialogBox-Background",
+    edgeFile = "Interface/DialogFrame/UI-DialogBox-Border", edgeSize = 24,
+    insets = { left = 6, right = 6, top = 6, bottom = 6 } })
+end
+menu:SetFrameStrata("DIALOG")
+menu:SetClampedToScreen(true); menu:EnableMouse(true)
+menu:Hide()
+table.insert(UISpecialFrames, "ProfessionCDTrackerMenu")
+local menuTitle = menu.TitleText or menu.title
+local MTOP, BW, BH = plainMenu and 14 or 30, 280, 24
+local note = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+note:SetJustifyH("LEFT"); note:SetWidth(BW)
+local pool = {}
+
+local function Run(cmd) menu:Hide(); SlashCmdList.PROFCD(cmd) end
+
+-- items: { label, fn } rows; fn = nil shows a greyed-out row. Pages other than the main one get Back.
+local ShowMain
+local function ShowPage(heading, items, text, back)
+  if type(menuTitle) == "table" then menuTitle:SetText(heading) end
+  if back then items[#items + 1] = { "< Back", ShowMain } end
+  local y = MTOP + 4
+  note:SetShown(text ~= nil)
+  if text then
+    note:ClearAllPoints(); note:SetPoint("TOPLEFT", 12, -y); note:SetText(text)
+    y = y + note:GetStringHeight() + 8
+  end
+  for i, item in ipairs(items) do
+    local b = pool[i]
+    if not b then
+      b = CreateFrame("Button", "ProfessionCDTrackerMenuButton" .. i, menu, "UIPanelButtonTemplate")
+      b:SetSize(BW, BH)
+      pool[i] = b
+    end
+    b:ClearAllPoints(); b:SetPoint("TOPLEFT", 12, -y)
+    b:SetText(item[1]); b.fn = item[2]
+    b:SetScript("OnClick", function(s) if s.fn then s.fn() end end)
+    if item[2] then b:Enable() else b:Disable() end
+    b:Show()
+    y = y + BH + 4
+  end
+  for i = #items + 1, #pool do pool[i]:Hide() end
+  menu:SetSize(BW + 24, y + 10)
+  menu:Show()
+end
+
+-- one button per name, or a greyed row saying why there are none
+local function NamePage(heading, names, label, cmd, none, text)
+  local items = {}
+  for _, n in ipairs(names) do items[#items + 1] = { label(n), function() cmd(n) end } end
+  if #items == 0 then items[1] = { none } end
+  ShowPage(heading, items, text, true)
+end
+
+ShowMain = function()
+  ShowPage("Profession cooldowns", {
+    { "Show my cooldowns", function() Run("") end },
+    { "Show the whole guild's cooldowns", function() Run("guild") end },
+    { "Ask the guild to send cooldowns now", function() Run("sync") end },
+    { db.pinned and "Hide the always-on box" or "Show the always-on box", function() Run("pin") end },
+    { "Add a character to My characters...", function()
+      local names = {}
+      for _, c in ipairs(Sorted(db.chars)) do if c ~= me and not IsMine(c) then names[#names + 1] = c end end
+      NamePage("Add to My characters", names, function(c) return "Add " .. Display(c) end,
+        function(c) Run("add " .. Display(c)) end, "No other characters known yet",
+        "For your characters on another account.\nNames show up here once guild sync has seen them.")
+    end },
+    { "Remove a character from My characters...", function()
+      NamePage("Remove from My characters", Sorted(db.linked), function(c) return "Remove " .. Display(c) end,
+        function(c) Run("remove " .. Display(c)) end, "Nobody added yet")
+    end },
+    { "Clear one of my cooldowns...", function()
+      NamePage("Clear a cooldown", Sorted(db.chars[me] or {}), function(n) return "Clear " .. Label(n) end,
+        function(n) Run("clear " .. n) end, Display(me) .. " has no cooldowns saved",
+        "For one " .. Display(me) .. " no longer has (e.g. a dropped talent).\nIt comes back next time you use it.")
+    end },
+    { "Forget a character's cooldowns...", function()
+      local names = {}
+      for _, c in ipairs(Sorted(db.chars)) do if c ~= me then names[#names + 1] = c end end
+      NamePage("Forget a character", names, function(c) return "Forget " .. Display(c) end, function(c)
+        ShowPage("Forget " .. Display(c) .. "?", { { "Yes, forget " .. Display(c) .. " for good", function() Run("forget " .. c) end } },
+          "Deletes their cooldowns here, and stops guildies\nsending them back.", true)
+      end, "No other characters saved")
+    end },
+    { db.debug and "Stop printing sync messages" or "Print sync messages (debug)", function() Run("debug") end },
+    { "Move the window, box and button back", function() Run("reset") end },
+    { "Hide this minimap button", function() Run("minimap") end },
+    { "Open options", function() Run("options") end },
+  }, "|cff999999Hide this button: get it back in Esc > Options > AddOns.|r")
+  menu:ClearAllPoints()
+  menu:SetPoint("TOPRIGHT", btn, "BOTTOMLEFT", 0, 0)
+end
+
+ToggleMenu = function()
+  if menu:IsShown() then menu:Hide() else ShowMain() end
 end
