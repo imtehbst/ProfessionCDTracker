@@ -17,6 +17,8 @@ local function obj()
     if k == "SetScript" then local name, fn = ...; rawset(t, "_" .. name, fn) end
     if k == "CreateFontString" then local o = obj(); fontstrings[#fontstrings + 1] = o; fontstring = fontstring or o; return o end
     if k == "SetShown" then rawset(t, "shown", (...)) end
+    if k == "Show" then rawset(t, "shown", true) end
+    if k == "Hide" then rawset(t, "shown", false) end
     if k == "CreateTexture" then return obj() end
     if k == "SetText" then rawset(t, "text", ...) end
     if k == "GetStringWidth" or k == "GetStringHeight" then return 10 end
@@ -57,6 +59,8 @@ C_ChatInfo = {
   SendAddonMessage = function(prefix, text, chan) outbox[#outbox + 1] = { prefix, text, chan } end,
 }
 SlashCmdList = {}
+sounds = 0
+function PlaySound() sounds = sounds + 1 end
 printed = {}
 function print(...) printed[#printed + 1] = table.concat({ ... }, " ") end
 function fire(ev, ...) frame._OnEvent(frame, ev, ...) end
@@ -326,5 +330,38 @@ assert "Show my cooldowns" in M.eval('labels()')
 # right-click still turns the always-on box on
 M.execute('frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "RightButton")')
 assert M.eval('ProfessionCDTrackerDB.pinned') is True
+
+# --- 1.26 ready popup: one of My characters' cooldowns comes up -> big icon + sound, once
+saved = 'ProfessionCDTrackerDB = { chars = { Me = { Mooncloth = 10, ["Salt Shaker"] = 1000000 + 60 }, Pal = { Mooncloth = 10 } }, mine = { Me = true } }'
+R = client("Me", saved)
+pop = 'frames.ProfessionCDTrackerPopup'
+assert not R.eval(pop + '.shown')
+R.execute('runTimers()')  # 5 s after login
+POPTEXT = 'function poptext() for _, f in ipairs(fontstrings) do if type(rawget(f, "text")) == "string" and f.text:find("ready!") then return f.text end end end'
+for c in (R,): c.execute(POPTEXT)
+txt = R.eval('poptext()')
+assert R.eval(pop + '.shown') is True and R.eval('sounds') == 1
+assert "Me: Mooncloth" in txt and "Pal" not in txt and "Salt Shaker" not in txt, txt  # guildie and not-yet-ready left out
+R.execute(pop + '._OnClick(' + pop + ')')
+assert R.eval(pop + '.shown') is False
+def tick(c): c.execute('for _, t in ipairs(tickers) do if t.s == 30 then t.fn() end end')
+tick(R)
+assert R.eval(pop + '.shown') is False and R.eval('sounds') == 1  # not again for the same cooldown
+R.execute('NOW = NOW + 120'); tick(R)  # Salt Shaker comes up
+assert R.eval(pop + '.shown') is True and R.eval('sounds') == 2
+assert "Salt Shaker" in R.eval('poptext()') and "Mooncloth" not in R.eval('poptext()'), R.eval('poptext()')
+# next login with the same save: already shown, no popup
+R2 = client("Me", 'ProfessionCDTrackerDB = { chars = { Me = { Mooncloth = 10 } }, mine = { Me = true }, alerted = { ["Me;Mooncloth"] = 10 } }')
+R2.execute('runTimers()')
+assert not R2.eval(pop + '.shown')
+# a new Mooncloth cast that comes up later pops again
+R2.execute('ProfessionCDTrackerDB.chars.Me.Mooncloth = NOW + 30; NOW = NOW + 60'); tick(R2)
+assert R2.eval(pop + '.shown') is True
+# switched off in options: nothing; /profcd test shows it anyway
+R3 = client("Me", saved.replace('mine = { Me = true }', 'mine = { Me = true }, noPopup = true'))
+R3.execute('runTimers()'); tick(R3)
+assert not R3.eval(pop + '.shown') and R3.eval('sounds') == 0
+R3.execute('SlashCmdList.PROFCD("test")')
+assert R3.eval(pop + '.shown') is True
 
 print("ProfessionCDTracker self-check: all passed")

@@ -251,6 +251,72 @@ btn:SetScript("OnEnter", function(s)
 end)
 btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+-- Ready popup (like ThornsNag): big icon mid-screen + raid warning sound when one of My
+-- characters' cooldowns comes up. Once per cooldown (db.alerted remembers it across logins).
+-- Click to close, shift-drag to move.
+local pop = CreateFrame("Button", "ProfessionCDTrackerPopup", UIParent)
+pop:SetSize(64, 64)
+pop:SetPoint("CENTER", UIParent, "CENTER", 0, 180)
+pop:SetFrameStrata("HIGH")
+pop:SetMovable(true); pop:SetClampedToScreen(true)
+pop:RegisterForDrag("LeftButton")
+pop:Hide()
+local popIcon = pop:CreateTexture(nil, "ARTWORK")
+popIcon:SetAllPoints()
+pop:SetHighlightTexture("Interface/Buttons/ButtonHilight-Square", "ADD")
+local popText = pop:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+popText:SetPoint("TOP", pop, "BOTTOM", 0, -4)
+pop:SetScript("OnDragStart", function(s) if IsShiftKeyDown() then s:StartMoving() end end)
+pop:SetScript("OnDragStop", function(s)
+  s:StopMovingOrSizing()
+  local p, _, rp, x, y = s:GetPoint()
+  db.popPoint = { p, rp, x, y }
+end)
+pop:SetScript("OnClick", function(s) s:Hide() end)
+
+local function PlacePopup()
+  local pt = db.popPoint
+  pop:ClearAllPoints()
+  if pt then pop:SetPoint(pt[1], UIParent, pt[2], pt[3], pt[4])
+  else pop:SetPoint("CENTER", UIParent, "CENTER", 0, 180) end
+end
+
+local function Icon(name)
+  local ok, tex = pcall(function()
+    if name == "Salt Shaker" then return (C_Item and C_Item.GetItemIconByID or GetItemIcon)(SALT_SHAKER) end
+    local id = db.ids[name] or (name == "Mooncloth" and MOONCLOTH)
+    if id then return C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id) or GetSpellTexture(id) end
+  end)
+  return ok and tex or "Interface/AddOns/ProfessionCDTracker/shark"
+end
+
+-- lines = { "Sy Second: Mooncloth", ... }; icon = the first one's
+local function Popup(lines, icon)
+  popIcon:SetTexture(icon)
+  popText:SetText(table.concat(lines, "\n") .. "\n|cff40ff40ready!|r  |cff999999(click to close)|r")
+  pop:Show()
+  PlaySound((SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959)
+end
+
+local function CheckReady()
+  if not db or db.noPopup then return end
+  local now, lines, icon = time(), {}, nil
+  for _, char in ipairs(Sorted(db.chars)) do
+    if IsMine(char) then
+      for _, name in ipairs(Sorted(db.chars[char])) do
+        local ready, key = db.chars[char][name], char .. ";" .. name
+        -- 120 s slack: guild sync can nudge the same ready time by up to a minute
+        if ready <= now and not (db.alerted[key] and ready <= db.alerted[key] + 120) then
+          db.alerted[key] = ready
+          lines[#lines + 1] = Display(char) .. ": " .. Label(name)
+          icon = icon or Icon(name)
+        end
+      end
+    end
+  end
+  if #lines > 0 then Popup(lines, icon) end
+end
+
 -- Guild sync ------------------------------------------------------------------------
 local function Queue(char, name)
   local key = char .. ";" .. name
@@ -424,7 +490,10 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     local ok, err = pcall(Check)
     Refresh()
     if not ok then print("|cffd0a0ffProfCD:|r couldn't read cooldowns: " .. tostring(err)) end
-    C_Timer.NewTicker(30, Refresh)
+    db.alerted = db.alerted or {}
+    PlacePopup()
+    C_Timer.NewTicker(30, function() Refresh(); CheckReady() end)
+    C_Timer.After(5, CheckReady) -- one that came up while logged off pops once the UI is up
     C_Timer.NewTicker(1.1, Pump)
     -- each update goes out once; a dropped send (throttle, other client on a loading screen)
     -- left the hunter showing Sy's Dedicated Study READY for hours. Repeat ours every 10 min.
@@ -467,6 +536,7 @@ local COMMANDS = {
   { "/profcd debug", "print every sync message sent and received" },
   { "/profcd pin", "always-on box on/off (or right-click the minimap button)" },
   { "/profcd minimap", "hide/show the minimap button" },
+  { "/profcd test", "show the ready popup now, to see it / move it (shift-drag)" },
   { "/profcd reset", "move the window, box and button back" },
   { "/profcd options", "open this options page" },
   { "/profcd help", "this list in chat" },
@@ -488,14 +558,16 @@ local checks = {
   CheckBox("Always-on box on screen", -50, function() return db.pinned end, SetPinned),
   CheckBox("Minimap button", -80, function() return not db.hideButton end,
     function(on) db.hideButton = not on or nil; btn:SetShown(on) end),
+  CheckBox("Big popup + sound when a cooldown is ready", -110, function() return not db.noPopup end,
+    function(on) db.noPopup = not on or nil end),
 }
 panel:SetScript("OnShow", function() for _, c in ipairs(checks) do c:SetChecked(db and c.get() and true or false) end end)
 local cmdHead = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-cmdHead:SetPoint("TOPLEFT", 20, -125); cmdHead:SetText("Commands")
+cmdHead:SetPoint("TOPLEFT", 20, -155); cmdHead:SetText("Commands")
 local rows = {}
 for _, row in ipairs(COMMANDS) do rows[#rows + 1] = "|cffffd100" .. row[1] .. "|r   " .. row[2] end
 local cmdText = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-cmdText:SetPoint("TOPLEFT", 20, -145); cmdText:SetJustifyH("LEFT"); cmdText:SetSpacing(4)
+cmdText:SetPoint("TOPLEFT", 20, -175); cmdText:SetJustifyH("LEFT"); cmdText:SetSpacing(4)
 cmdText:SetText(table.concat(rows, "\n"))
 local category
 if Settings and Settings.RegisterCanvasLayoutCategory then
@@ -573,12 +645,15 @@ SlashCmdList.PROFCD = function(msg)
   elseif cmd == "debug" then
     db.debug = not db.debug or nil
     print("|cffd0a0ffProfCD:|r debug " .. (db.debug and "on: prints every message sent and received" or "off"))
+  elseif cmd == "test" then
+    Popup({ Display(me) .. ": Mooncloth (test)" }, Icon("Mooncloth"))
   elseif cmd == "pin" then
     SetPinned(not db.pinned)
   elseif cmd == "reset" then
     f:ClearAllPoints(); f:SetPoint("CENTER", UIParent, "CENTER", 0, 100)
     box:ClearAllPoints(); box:SetPoint("CENTER", UIParent, "CENTER", 0, 200)
     db.angle = nil; PlaceButton()
+    db.popPoint = nil; PlacePopup()
   elseif cmd == "minimap" then
     db.hideButton = not db.hideButton or nil
     btn:SetShown(not db.hideButton)
@@ -684,6 +759,7 @@ ShowMain = function()
       end, "No other characters saved")
     end },
     { db.debug and "Stop printing sync messages" or "Print sync messages (debug)", function() Run("debug") end },
+    { "Show the ready popup (test / move it)", function() Run("test") end },
     { "Move the window, box and button back", function() Run("reset") end },
     { "Hide this minimap button", function() Run("minimap") end },
     { "Open options", function() Run("options") end },
