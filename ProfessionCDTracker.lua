@@ -543,32 +543,80 @@ local COMMANDS = {
 }
 local panel = CreateFrame("Frame")
 panel.name = "Profession CD Tracker"
-local head = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-head:SetPoint("TOPLEFT", 16, -16); head:SetText("Profession CD Tracker")
-local function CheckBox(label, y, get, set)
+local logo = panel:CreateTexture(nil, "ARTWORK")
+logo:SetSize(48, 48); logo:SetPoint("TOPLEFT", 16, -14)
+logo:SetTexture("Interface/AddOns/ProfessionCDTracker/shark")
+local head = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+head:SetPoint("TOPLEFT", logo, "TOPRIGHT", 12, -4); head:SetText("Profession CD Tracker")
+local meta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+local ver = meta and meta("ProfessionCDTracker", "Version")
+local sub = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+sub:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -6)
+sub:SetText((ver and ("|cff999999v" .. ver .. "|r   ") or "")
+  .. "Mooncloth, Salt Shaker, Dedicated Study and transmutes on all your characters.")
+-- Centred gold section title between two thin lines (like RestedXP / Questie).
+local function Section(text, y)
+  local t = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  t:SetPoint("TOP", panel, "TOP", 0, y); t:SetText(text)
+  -- both ends hang 9px below the title's top, so the lines sit at its middle
+  local l = panel:CreateTexture(nil, "ARTWORK")
+  l:SetHeight(1); l:SetColorTexture(0.6, 0.6, 0.6, 0.6)
+  l:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, y - 9); l:SetPoint("TOPRIGHT", t, "TOPLEFT", -10, -9)
+  local r = panel:CreateTexture(nil, "ARTWORK")
+  r:SetHeight(1); r:SetColorTexture(0.6, 0.6, 0.6, 0.6)
+  r:SetPoint("TOPLEFT", t, "TOPRIGHT", 10, -9); r:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -16, y - 9)
+end
+-- Gold name, white explanation under it (like LayerSwap).
+local function CheckBox(label, desc, y, get, set)
   local c = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-  c:SetPoint("TOPLEFT", 16, y)
+  c:SetPoint("TOPLEFT", 20, y)
   local t = c.Text or c.text
-  if type(t) == "table" then t:SetText(label) end
+  if type(t) == "table" then t:SetFontObject("GameFontNormal"); t:SetText(label) end
+  local d = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  if type(t) == "table" then d:SetPoint("TOPLEFT", t, "BOTTOMLEFT", 0, -3)
+  else d:SetPoint("TOPLEFT", c, "BOTTOMLEFT", 30, 6) end
+  d:SetText(desc)
   c:SetScript("OnClick", function(s) set(s:GetChecked() and true or false) end)
   c.get = get
   return c
 end
+Section("Display", -82)
 local checks = {
-  CheckBox("Always-on box on screen", -50, function() return db.pinned end, SetPinned),
-  CheckBox("Minimap button", -80, function() return not db.hideButton end,
+  CheckBox("Always-on box on screen", "A see-through list of My characters' cooldowns. Shift-drag to move it.",
+    -108, function() return db.pinned end, SetPinned),
+  CheckBox("Minimap button", "Left-click for the menu, right-click toggles the box.",
+    -152, function() return not db.hideButton end,
     function(on) db.hideButton = not on or nil; btn:SetShown(on) end),
-  CheckBox("Big popup + sound when a cooldown is ready", -110, function() return not db.noPopup end,
+  CheckBox("Ready popup + sound", "Big icon in the middle of the screen when one of My characters' cooldowns is ready.",
+    -196, function() return not db.noPopup end,
     function(on) db.noPopup = not on or nil end),
 }
 panel:SetScript("OnShow", function() for _, c in ipairs(checks) do c:SetChecked(db and c.get() and true or false) end end)
-local cmdHead = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-cmdHead:SetPoint("TOPLEFT", 20, -155); cmdHead:SetText("Commands")
-local rows = {}
-for _, row in ipairs(COMMANDS) do rows[#rows + 1] = "|cffffd100" .. row[1] .. "|r   " .. row[2] end
-local cmdText = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-cmdText:SetPoint("TOPLEFT", 20, -175); cmdText:SetJustifyH("LEFT"); cmdText:SetSpacing(4)
-cmdText:SetText(table.concat(rows, "\n"))
+Section("Quick actions", -254)
+local x = 20
+for _, b in ipairs({ { "My cooldowns", "" }, { "Guild cooldowns", "guild" }, { "Sync now", "sync" },
+    { "Test popup", "test" }, { "Reset positions", "reset" } }) do
+  local w = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  w:SetSize(124, 24); w:SetPoint("TOPLEFT", x, -284); w:SetText(b[1])
+  w:SetScript("OnClick", function() SlashCmdList.PROFCD(b[2]) end)
+  x = x + 130
+end
+Section("Commands", -326)
+-- Two columns so the descriptions line up; light row stripes for readability.
+local y = -356
+for i, row in ipairs(COMMANDS) do
+  if i % 2 == 1 then
+    local bg = panel:CreateTexture(nil, "BACKGROUND")
+    bg:SetColorTexture(1, 1, 1, 0.04); bg:SetHeight(20)
+    bg:SetPoint("TOPLEFT", 16, y + 3); bg:SetPoint("RIGHT", panel, "RIGHT", -16, 0)
+  end
+  local c = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  c:SetPoint("TOPLEFT", 24, y); c:SetText(row[1])
+  local d = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  d:SetPoint("TOPLEFT", 214, y); d:SetPoint("RIGHT", panel, "RIGHT", -24, 0)
+  d:SetJustifyH("LEFT"); d:SetWordWrap(false); d:SetText(row[2])
+  y = y - 20
+end
 local category
 if Settings and Settings.RegisterCanvasLayoutCategory then
   category = Settings.RegisterCanvasLayoutCategory(panel, panel.name)
