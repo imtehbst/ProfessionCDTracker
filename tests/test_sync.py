@@ -314,16 +314,16 @@ function press(label) for i = 1, 30 do local b = frames["ProfessionCDTrackerMenu
 frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "LeftButton")
 ''')
 main = M.eval('labels()')
-for want in ["Show my cooldowns", "Show the whole guild's cooldowns", "Ask the guild to send cooldowns now",
-             "Show the always-on box", "Add a character to My characters...", "Clear one of my cooldowns...", "Open options"]:
+for want in ["Show my cooldowns", "Show the guild's cooldowns", "Ask the guild to sync now",
+             "Show the always-on box", "Add a character...", "Clear a cooldown...", "Open options"]:
     assert want in main, main
-M.execute('press("Clear one of my cooldowns..."); printed = {}')
+M.execute('press("Clear a cooldown..."); printed = {}')
 assert "Clear Mooncloth" in M.eval('labels()') and "< Back" in M.eval('labels()'), M.eval('labels()')
 M.execute('press("Clear Mooncloth")')
 assert M.eval('ProfessionCDTrackerDB.chars["Styles"].Mooncloth') is None
 assert "cleared" in M.eval('printed[1]'), M.eval('printed[1]')
 # a page with nothing to pick says so, and Back returns to the main list
-M.execute('frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "LeftButton"); press("Remove a character from My characters...")')
+M.execute('frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "LeftButton"); press("Remove a character...")')
 assert "Nobody added yet" in M.eval('labels()')
 M.execute('press("< Back")')
 assert "Show my cooldowns" in M.eval('labels()')

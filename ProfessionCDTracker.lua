@@ -718,53 +718,105 @@ end
 -- Command menu: left-click the minimap button. Every command is a button that says what it
 -- does; the ones that need a name list the names as buttons, so nothing has to be typed.
 -- Each button runs the same code as the slash command.
-local ok2, menu = pcall(CreateFrame, "Frame", "ProfessionCDTrackerMenu", UIParent, "BasicFrameTemplateWithInset")
-local plainMenu = not ok2
-if plainMenu then
-  menu = CreateFrame("Frame", "ProfessionCDTrackerMenu", UIParent, "BackdropTemplate")
+-- Looks like Questie's window: round portrait (the shark), buttons grouped in bordered boxes.
+-- Falls back to the plain templates if this client lacks PortraitFrameTemplate.
+local SHARK = "Interface/AddOns/ProfessionCDTracker/shark"
+local menu, portrait
+for _, tpl in ipairs({ "PortraitFrameTemplate", "BasicFrameTemplateWithInset", "BackdropTemplate" }) do
+  local ok, f = pcall(CreateFrame, "Frame", "ProfessionCDTrackerMenu", UIParent, tpl)
+  if ok and f then menu = f; portrait = tpl == "PortraitFrameTemplate"; break end
+end
+if not menu.TitleText and menu.SetBackdrop then -- BackdropTemplate fallback
   menu:SetBackdrop({ bgFile = "Interface/DialogFrame/UI-DialogBox-Background",
     edgeFile = "Interface/DialogFrame/UI-DialogBox-Border", edgeSize = 24,
     insets = { left = 6, right = 6, top = 6, bottom = 6 } })
+end
+if portrait then
+  if type(menu.SetPortraitToAsset) == "function" then menu:SetPortraitToAsset(SHARK)
+  elseif type(menu.portrait) == "table" and SetPortraitToTexture then SetPortraitToTexture(menu.portrait, SHARK) end
 end
 menu:SetFrameStrata("DIALOG")
 menu:SetClampedToScreen(true); menu:EnableMouse(true)
 menu:Hide()
 table.insert(UISpecialFrames, "ProfessionCDTrackerMenu")
 local menuTitle = menu.TitleText or menu.title
-local MTOP, BW, BH = plainMenu and 14 or 30, 280, 24
-local note = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-note:SetJustifyH("LEFT"); note:SetWidth(BW)
-local pool = {}
+local function SetHeading(t)
+  if portrait and type(menu.SetTitle) == "function" then menu:SetTitle(t)
+  elseif type(menuTitle) == "table" then menuTitle:SetText(t) end
+end
+local PAD, BW, BH, GAP = 16, 210, 24, 8
+local INNER = 2 * BW + GAP -- width of the buttons area inside a box
+local note = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+note:SetJustifyH("LEFT")
+local pool, heads, boxes = {}, {}, {}
+local BOX = { bgFile = "Interface/Tooltips/UI-Tooltip-Background",
+  edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 14,
+  insets = { left = 3, right = 3, top = 3, bottom = 3 } }
 
 local function Run(cmd) menu:Hide(); SlashCmdList.PROFCD(cmd) end
 
--- items: { label, fn } rows; fn = nil shows a greyed-out row. Pages other than the main one get Back.
+-- items: { label, fn } buttons (fn = nil greys it out) and { header = "Title" } rows that start
+-- a new box. cols = 2 puts buttons side by side. Pages other than the main one get Back.
 local ShowMain
-local function ShowPage(heading, items, text, back)
-  if type(menuTitle) == "table" then menuTitle:SetText(heading) end
+local function ShowPage(heading, items, text, back, cols)
+  cols = cols or 1
+  SetHeading(heading)
   if back then items[#items + 1] = { "< Back", ShowMain } end
-  local y = MTOP + 4
+  local left = portrait and 70 or 14 -- room for the round portrait
+  local y = portrait and 64 or 34
   note:SetShown(text ~= nil)
   if text then
-    note:ClearAllPoints(); note:SetPoint("TOPLEFT", 12, -y); note:SetText(text)
-    y = y + note:GetStringHeight() + 8
+    note:ClearAllPoints(); note:SetPoint("TOPLEFT", left, -32)
+    note:SetWidth(INNER + 2 * PAD + 24 - left - 16); note:SetText(text)
+    y = math.max(y, 32 + (note:GetStringHeight() or 0) + 14)
   end
-  for i, item in ipairs(items) do
-    local b = pool[i]
-    if not b then
-      b = CreateFrame("Button", "ProfessionCDTrackerMenuButton" .. i, menu, "UIPanelButtonTemplate")
-      b:SetSize(BW, BH)
-      pool[i] = b
+  local groups, cur = {}, nil
+  for _, it in ipairs(items) do
+    if it.header or not cur then cur = { title = it.header, rows = {} }; groups[#groups + 1] = cur end
+    if not it.header then cur.rows[#cur.rows + 1] = it end
+  end
+  local n, nh = 0, 0
+  local bw = cols == 2 and BW or INNER
+  for gi, g in ipairs(groups) do
+    if g.title then
+      nh = nh + 1
+      local h = heads[nh] or menu:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+      heads[nh] = h
+      h:ClearAllPoints(); h:SetPoint("TOPLEFT", PAD + 6, -y); h:SetText(g.title); h:Show()
+      y = y + 18
     end
-    b:ClearAllPoints(); b:SetPoint("TOPLEFT", 12, -y)
-    b:SetText(item[1]); b.fn = item[2]
-    b:SetScript("OnClick", function(s) if s.fn then s.fn() end end)
-    if item[2] then b:Enable() else b:Disable() end
-    b:Show()
-    y = y + BH + 4
+    local box = boxes[gi]
+    if not box then
+      box = CreateFrame("Frame", nil, menu, "BackdropTemplate")
+      if box.SetBackdrop then
+        box:SetBackdrop(BOX); box:SetBackdropColor(0, 0, 0, 0.35); box:SetBackdropBorderColor(0.6, 0.6, 0.6, 0.8)
+      end
+      boxes[gi] = box
+    end
+    local rows = math.ceil(#g.rows / cols)
+    local bh = 20 + rows * (BH + 4) - 4
+    box:ClearAllPoints(); box:SetPoint("TOPLEFT", PAD, -y); box:SetSize(INNER + 24, bh); box:Show()
+    for j, item in ipairs(g.rows) do
+      n = n + 1
+      local b = pool[n]
+      if not b then
+        b = CreateFrame("Button", "ProfessionCDTrackerMenuButton" .. n, menu, "UIPanelButtonTemplate")
+        pool[n] = b
+      end
+      local col, row = (j - 1) % cols, math.floor((j - 1) / cols)
+      b:SetSize(bw, BH); b:SetFrameLevel((box:GetFrameLevel() or 1) + 2)
+      b:ClearAllPoints(); b:SetPoint("TOPLEFT", PAD + 12 + col * (BW + GAP), -(y + 10 + row * (BH + 4)))
+      b:SetText(item[1]); b.fn = item[2]
+      b:SetScript("OnClick", function(s) if s.fn then s.fn() end end)
+      if item[2] then b:Enable() else b:Disable() end
+      b:Show()
+    end
+    y = y + bh + 12
   end
-  for i = #items + 1, #pool do pool[i]:Hide() end
-  menu:SetSize(BW + 24, y + 10)
+  for i = n + 1, #pool do pool[i]:Hide() end
+  for i = nh + 1, #heads do heads[i]:Hide() end
+  for i = #groups + 1, #boxes do boxes[i]:Hide() end
+  menu:SetSize(INNER + 24 + 2 * PAD, y + 4)
   menu:Show()
 end
 
@@ -777,28 +829,29 @@ local function NamePage(heading, names, label, cmd, none, text)
 end
 
 ShowMain = function()
-  ShowPage("Profession cooldowns", {
+  ShowPage("Profession CD Tracker", {
+    { header = "Cooldowns" },
     { "Show my cooldowns", function() Run("") end },
-    { "Show the whole guild's cooldowns", function() Run("guild") end },
-    { "Ask the guild to send cooldowns now", function() Run("sync") end },
-    { db.pinned and "Hide the always-on box" or "Show the always-on box", function() Run("pin") end },
-    { "Add a character to My characters...", function()
+    { "Show the guild's cooldowns", function() Run("guild") end },
+    { "Ask the guild to sync now", function() Run("sync") end },
+    { header = "My characters" },
+    { "Add a character...", function()
       local names = {}
       for _, c in ipairs(Sorted(db.chars)) do if c ~= me and not IsMine(c) then names[#names + 1] = c end end
       NamePage("Add to My characters", names, function(c) return "Add " .. Display(c) end,
         function(c) Run("add " .. Display(c)) end, "No other characters known yet",
         "For your characters on another account.\nNames show up here once guild sync has seen them.")
     end },
-    { "Remove a character from My characters...", function()
+    { "Remove a character...", function()
       NamePage("Remove from My characters", Sorted(db.linked), function(c) return "Remove " .. Display(c) end,
         function(c) Run("remove " .. Display(c)) end, "Nobody added yet")
     end },
-    { "Clear one of my cooldowns...", function()
+    { "Clear a cooldown...", function()
       NamePage("Clear a cooldown", Sorted(db.chars[me] or {}), function(n) return "Clear " .. Label(n) end,
         function(n) Run("clear " .. n) end, Display(me) .. " has no cooldowns saved",
         "For one " .. Display(me) .. " no longer has (e.g. a dropped talent).\nIt comes back next time you use it.")
     end },
-    { "Forget a character's cooldowns...", function()
+    { "Forget a character...", function()
       local names = {}
       for _, c in ipairs(Sorted(db.chars)) do if c ~= me then names[#names + 1] = c end end
       NamePage("Forget a character", names, function(c) return "Forget " .. Display(c) end, function(c)
@@ -806,12 +859,15 @@ ShowMain = function()
           "Deletes their cooldowns here, and stops guildies\nsending them back.", true)
       end, "No other characters saved")
     end },
-    { db.debug and "Stop printing sync messages" or "Print sync messages (debug)", function() Run("debug") end },
-    { "Show the ready popup (test / move it)", function() Run("test") end },
-    { "Move the window, box and button back", function() Run("reset") end },
-    { "Hide this minimap button", function() Run("minimap") end },
+    { header = "Display" },
+    { db.pinned and "Hide the always-on box" or "Show the always-on box", function() Run("pin") end },
+    { "Test the ready popup", function() Run("test") end },
+    { "Reset positions", function() Run("reset") end },
+    { "Hide minimap button", function() Run("minimap") end },
+    { header = "More" },
+    { db.debug and "Stop sync messages" or "Print sync messages", function() Run("debug") end },
     { "Open options", function() Run("options") end },
-  }, "|cff999999Hide this button: get it back in Esc > Options > AddOns.|r")
+  }, "Click a button below. Right-click the minimap button\nfor the always-on box.", nil, 2)
   menu:ClearAllPoints()
   menu:SetPoint("TOPRIGHT", btn, "BOTTOMLEFT", 0, 0)
 end
