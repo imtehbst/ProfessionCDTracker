@@ -434,14 +434,62 @@ local function Tracked(name)
   return name and not NO_CD[name] and (name == "Mooncloth" or name == "Dedicated Study" or name:find("^Transmute") ~= nil)
 end
 
+-- Drop one of this character's cooldowns here and tell the guild (X message).
+-- keepId: leave db.ids alone so another character on this account who still has it keeps reading it.
+local function ClearMine(name, keepId)
+  local cds = db.chars[me]
+  if not (cds and cds[name]) then return end
+  cds[name] = nil
+  if not keepId then db.ids[name] = nil end
+  Unqueue(me .. ";" .. name)
+  Send("X;" .. me .. ";" .. name)
+  Refresh()
+end
+
+-- true / false when the game can say, nil when it can't (then nothing gets cleared)
+local function KnowsSpell(id)
+  local answered
+  for _, fn in ipairs({ IsPlayerSpell, IsSpellKnown, C_SpellBook and C_SpellBook.IsSpellKnown }) do
+    local ok, v = pcall(fn, id)
+    if ok and v then return true end
+    if ok and v ~= nil then answered = false end
+  end
+  return answered
+end
+
+-- A dropped talent (Dedicated Study) kept showing READY. After spells change, any of this
+-- character's cooldowns whose spell it no longer knows is cleared, here and for the guild.
+-- shortcut: recipes (Mooncloth, Transmute*) and the Salt Shaker item are skipped, because the
+-- spell APIs may not see tradeskill recipes and a banked shaker looks missing; dropping a
+-- profession still needs "Clear a cooldown".
+local function DropUnknown()
+  for _, name in ipairs(Sorted(db.chars[me] or {})) do
+    local id = db.ids[name]
+    if id and name ~= "Mooncloth" and name ~= "Salt Shaker" and not name:find("^Transmute")
+        and KnowsSpell(id) == false then
+      ClearMine(name, true)
+      print("|cffd0a0ffProfCD:|r " .. Display(me) .. " no longer has " .. Label(name) .. ", removed it (and told the guild)")
+    end
+  end
+end
+local dropPending
+local function DropUnknownSoon() -- spells settle a moment after the event; many events -> one check
+  if dropPending then return end
+  dropPending = true
+  C_Timer.After(3, function() dropPending = nil; DropUnknown() end)
+end
+
 f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 f:RegisterEvent("SPELL_UPDATE_COOLDOWN")
 f:RegisterEvent("BAG_UPDATE_COOLDOWN")
 f:RegisterEvent("CHAT_MSG_ADDON")
+pcall(f.RegisterEvent, f, "SPELLS_CHANGED") -- talents learned / unlearned
 f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   local spellID = a3
-  if event == "CHAT_MSG_ADDON" then
+  if event == "SPELLS_CHANGED" then
+    if db and me then DropUnknownSoon() end
+  elseif event == "CHAT_MSG_ADDON" then
     if db and a1 == PREFIX and a3 == "GUILD" then Receive(a2, a4) end
   elseif event == "PLAYER_LOGIN" then
     local firstName, surname = UnitName("player")
@@ -494,6 +542,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     PlacePopup()
     C_Timer.NewTicker(30, function() Refresh(); CheckReady() end)
     C_Timer.After(5, CheckReady) -- one that came up while logged off pops once the UI is up
+    C_Timer.After(15, DropUnknown) -- a talent dropped while this addon was old / off
     C_Timer.NewTicker(1.1, Pump)
     -- each update goes out once; a dropped send (throttle, other client on a loading screen)
     -- left the hunter showing Sy's Dedicated Study READY for hours. Repeat ours every 10 min.
@@ -676,12 +725,8 @@ SlashCmdList.PROFCD = function(msg)
       if name:lower() == arg:lower() or Label(name):lower() == arg:lower() then hit = name end
     end
     if not hit then print("|cffd0a0ffProfCD:|r " .. Display(me) .. " has no cooldown called " .. arg) return end
-    cds[hit] = nil
-    db.ids[hit] = nil -- don't read it back at login; casting it again starts tracking again
-    Unqueue(me .. ";" .. hit)
-    Send("X;" .. me .. ";" .. hit)
+    ClearMine(hit) -- also forgets the ID: don't read it back at login; casting it again starts tracking again
     print("|cffd0a0ffProfCD:|r cleared " .. Label(hit) .. " from " .. Display(me) .. " (and told the guild)")
-    Refresh()
   elseif cmd == "guild" then
     Toggle(true)
   elseif cmd == "sync" then

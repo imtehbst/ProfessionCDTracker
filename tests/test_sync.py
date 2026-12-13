@@ -369,4 +369,20 @@ assert not R3.eval(pop + '.shown') and R3.eval('sounds') == 0
 R3.execute('SlashCmdList.PROFCD("test")')
 assert R3.eval(pop + '.shown') is True
 
+# --- 1.30 a dropped talent clears itself (seen in game twice: Mag Mag's Dedicated Study stayed READY)
+saved = 'ProfessionCDTrackerDB = { chars = { Mag = { ["Dedicated Study"] = 10, Mooncloth = 10 } }, mine = { Mag = true }, ids = { ["Dedicated Study"] = 999 } }'
+MAG = client("Mag", saved + '; KNOWN = { [999] = true }; function IsPlayerSpell(id) return KNOWN[id] == true end')
+OTHER = client("Pal", 'ProfessionCDTrackerDB = { chars = { Mag = { ["Dedicated Study"] = 10, Mooncloth = 10 } } }')
+MAG.execute('runTimers(); fire("SPELLS_CHANGED"); runTimers()')
+assert MAG.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') == 10  # still known: kept
+MAG.execute('outbox = {}; KNOWN[999] = nil; fire("SPELLS_CHANGED"); fire("SPELLS_CHANGED"); runTimers(); pump()')
+assert MAG.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') is None
+assert MAG.eval('ProfessionCDTrackerDB.chars.Mag.Mooncloth') == 10  # recipe: never auto-cleared
+assert MAG.eval('ProfessionCDTrackerDB.ids["Dedicated Study"]') == 999  # alts on this account still read it
+assert any("no longer has" in MAG.eval('printed')[i] for i in range(1, len(MAG.eval('printed')) + 1))
+deliver(MAG, OTHER, "Mag")
+assert OTHER.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') is None
+assert OTHER.eval('ProfessionCDTrackerDB.chars.Mag.Mooncloth') == 10
+# without a spell API answer nothing is cleared (other tests' clients have no IsPlayerSpell)
+
 print("ProfessionCDTracker self-check: all passed")
