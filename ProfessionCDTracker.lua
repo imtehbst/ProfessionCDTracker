@@ -702,6 +702,7 @@ SlashCmdList.PROFCD = function(msg)
     box:ClearAllPoints(); box:SetPoint("CENTER", UIParent, "CENTER", 0, 200)
     db.angle = nil; PlaceButton()
     db.popPoint = nil; PlacePopup()
+    db.menuPoint = nil -- the menu opens in the middle again next time
   elseif cmd == "minimap" then
     db.hideButton = not db.hideButton or nil
     btn:SetShown(not db.hideButton)
@@ -737,6 +738,14 @@ if portrait then
 end
 menu:SetFrameStrata("DIALOG")
 menu:SetClampedToScreen(true); menu:EnableMouse(true)
+-- drag it anywhere by its background; it opens where you left it (middle of the screen at first)
+menu:SetMovable(true); menu:RegisterForDrag("LeftButton")
+menu:SetScript("OnDragStart", menu.StartMoving)
+menu:SetScript("OnDragStop", function(s)
+  s:StopMovingOrSizing()
+  local p, _, rp, x, y = s:GetPoint()
+  db.menuPoint = { p, rp, x, y }
+end)
 menu:Hide()
 table.insert(UISpecialFrames, "ProfessionCDTrackerMenu")
 local menuTitle = menu.TitleText or menu.title
@@ -868,8 +877,10 @@ ShowMain = function()
     { db.debug and "Stop sync messages" or "Print sync messages", function() Run("debug") end },
     { "Open options", function() Run("options") end },
   }, "Click a button below. Right-click the minimap button\nfor the always-on box.", nil, 2)
+  local pt = db.menuPoint
   menu:ClearAllPoints()
-  menu:SetPoint("TOPRIGHT", btn, "BOTTOMLEFT", 0, 0)
+  if pt then menu:SetPoint(pt[1], UIParent, pt[2], pt[3], pt[4])
+  else menu:SetPoint("CENTER", UIParent, "CENTER", 0, 0) end
 end
 
 ToggleMenu = function()

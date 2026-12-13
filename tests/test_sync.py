@@ -327,6 +327,11 @@ M.execute('frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDT
 assert "Nobody added yet" in M.eval('labels()')
 M.execute('press("< Back")')
 assert "Show my cooldowns" in M.eval('labels()')
+# 1.29: the menu can be dragged; it reopens there, and Reset positions puts it back in the middle
+M.execute('local m = frames.ProfessionCDTrackerMenu; m.GetPoint = function() return "TOPLEFT", UIParent, "BOTTOMLEFT", 50, 600 end; m._OnDragStop(m)')
+assert M.eval('ProfessionCDTrackerDB.menuPoint[4]') == 600
+M.execute('SlashCmdList.PROFCD("reset")')
+assert M.eval('ProfessionCDTrackerDB.menuPoint') is None
 # right-click still turns the always-on box on
 M.execute('frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "RightButton")')
 assert M.eval('ProfessionCDTrackerDB.pinned') is True
