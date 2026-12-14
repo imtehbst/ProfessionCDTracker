@@ -420,10 +420,31 @@ local function Record(name, left)
   Refresh()
 end
 
+-- true / false when the game can say, nil when it can't (then nothing gets cleared)
+local function KnowsSpell(id)
+  local answered
+  for _, fn in ipairs({ IsPlayerSpell, IsSpellKnown, C_SpellBook and C_SpellBook.IsSpellKnown }) do
+    local ok, v = pcall(fn, id)
+    if ok and v then return true end
+    if ok and v ~= nil then answered = false end
+  end
+  return answered
+end
+
+-- A talent (Dedicated Study) this character no longer has.
+-- shortcut: recipes (Mooncloth, Transmute*) and the Salt Shaker item are never "dropped", because the
+-- spell APIs may not see tradeskill recipes and a banked shaker looks missing; dropping a
+-- profession still needs "Clear a cooldown".
+local function Dropped(name, id)
+  return id and name ~= "Mooncloth" and name ~= "Salt Shaker" and not name:find("^Transmute")
+    and KnowsSpell(id) == false
+end
+
 -- Read every cooldown this character can report: known spell IDs plus the Salt Shaker
 local function Check()
   for name, id in pairs(db.ids) do
-    local left = SpellLeft(id)
+    -- a dropped talent's old cooldown keeps running in the game; reading it would undo DropUnknown
+    local left = not Dropped(name, id) and SpellLeft(id)
     if left and left > 0 then Record(name, left) end
   end
   local left = ItemLeft(SALT_SHAKER)
@@ -446,27 +467,11 @@ local function ClearMine(name, keepId)
   Refresh()
 end
 
--- true / false when the game can say, nil when it can't (then nothing gets cleared)
-local function KnowsSpell(id)
-  local answered
-  for _, fn in ipairs({ IsPlayerSpell, IsSpellKnown, C_SpellBook and C_SpellBook.IsSpellKnown }) do
-    local ok, v = pcall(fn, id)
-    if ok and v then return true end
-    if ok and v ~= nil then answered = false end
-  end
-  return answered
-end
-
 -- A dropped talent (Dedicated Study) kept showing READY. After spells change, any of this
 -- character's cooldowns whose spell it no longer knows is cleared, here and for the guild.
--- shortcut: recipes (Mooncloth, Transmute*) and the Salt Shaker item are skipped, because the
--- spell APIs may not see tradeskill recipes and a banked shaker looks missing; dropping a
--- profession still needs "Clear a cooldown".
 local function DropUnknown()
   for _, name in ipairs(Sorted(db.chars[me] or {})) do
-    local id = db.ids[name]
-    if id and name ~= "Mooncloth" and name ~= "Salt Shaker" and not name:find("^Transmute")
-        and KnowsSpell(id) == false then
+    if Dropped(name, db.ids[name]) then
       ClearMine(name, true)
       print("|cffd0a0ffProfCD:|r " .. Display(me) .. " no longer has " .. Label(name) .. ", removed it (and told the guild)")
     end

@@ -385,4 +385,13 @@ assert OTHER.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') is None
 assert OTHER.eval('ProfessionCDTrackerDB.chars.Mag.Mooncloth') == 10
 # without a spell API answer nothing is cleared (other tests' clients have no IsPlayerSpell)
 
+# --- 1.31 seen in game: Sy dropped Dedicated Study but the game still reports its old cooldown,
+# so the cooldown reader put it straight back after the auto-clear removed it
+MAG.execute('outbox = {}; CD[999] = { GetTime(), 86400 }; fire("SPELL_UPDATE_COOLDOWN"); runTimers(); pump()')
+assert MAG.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') is None
+assert not any("Dedicated Study" in MAG.eval('outbox')[i] for i in range(1, len(MAG.eval('outbox')) + 1))
+# relearned: the running cooldown is read again
+MAG.execute('KNOWN[999] = true; fire("SPELL_UPDATE_COOLDOWN"); runTimers()')
+assert MAG.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') is not None
+
 print("ProfessionCDTracker self-check: all passed")
