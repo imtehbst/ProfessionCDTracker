@@ -6,7 +6,7 @@ It tracks:
 - **Mooncloth** (4 days)
 - **Salt Shaker** (for Refined Deeprock Salt)
 - **Dedicated Study** from the Legacy talents
-- **Every alchemy transmute** (each gets its own line)
+- **Every alchemy transmute**, including Arcanite and Legionite (transmutes that share one cooldown show as one line)
 
 Nothing sits on your screen. A **minimap button** (the Grumpy Shark) shows **My characters** when you hover it, with the time left or **READY** in green. Click it for a **menu of buttons** for every command (show my cooldowns, guild list, sync, add/remove/forget a character, clear a cooldown, and more), so nothing has to be typed; the ones that need a name list the names as buttons. Esc closes it. Guildies only show when you ask: `/profcd guild` opens the full list for the whole guild. At login, chat tells you which of your own cooldowns are ready.
 
@@ -45,7 +45,7 @@ Run it after you quit WoW, or let Windows run it every few minutes (it does noth
 - `/profcd help` lists the commands.
 - `/profcd options` (or Esc > Options > AddOns > Profession CD Tracker) opens the options page: always-on box and minimap button switches, plus the full command list.
 
-A cooldown shows up after you use it once with the addon installed. Mooncloth, the Salt Shaker and anything already used once are also picked up at login.
+A cooldown shows up after you use it once with the addon installed. Mooncloth, the Salt Shaker, every transmute and anything already used once are also picked up at login, so a transmute cast while the addon was off still shows.
 
 ## Install
 

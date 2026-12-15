@@ -7,6 +7,23 @@ local MOONCLOTH = 18560
 local SALT_SHAKER = 15846      -- item; its cooldown is an item cooldown
 local DEFAULT_CD = { Mooncloth = 4 * 86400, ["Dedicated Study"] = 23 * 3600 }
 local NO_CD = { ["Transmute: Elemental Fire"] = true }
+-- Every transmute with a cooldown, by spell ID. 1.31 and older only learned a transmute's ID
+-- from seeing the cast, so one cast while the addon missed it (secret spellID, reload, addon
+-- off) never showed. Check() now reads these directly too.
+local TRANSMUTES = {
+  [17187] = "Transmute: Arcanite",
+  [1317279] = "Transmute: Legionite", -- Forever only; shares Arcanite's 47h cooldown
+  [11479] = "Transmute: Iron to Gold",
+  [11480] = "Transmute: Mithril to Truesilver",
+  [17559] = "Transmute: Air to Fire",
+  [17560] = "Transmute: Fire to Earth",
+  [17561] = "Transmute: Earth to Water",
+  [17562] = "Transmute: Water to Air",
+  [17563] = "Transmute: Undeath to Water",
+  [17564] = "Transmute: Water to Undeath",
+  [17565] = "Transmute: Life to Earth",
+  [17566] = "Transmute: Earth to Life",
+}
 local PREFIX = "ProfCD"
 local MAX_AGE = 30 * 86400     -- entries READY for longer than this are dropped
 local MAX_LEFT = 7 * 86400     -- no tracked cooldown is longer (Mooncloth 4d); more = bad data, ignored
@@ -449,6 +466,37 @@ local function Check()
   end
   local left = ItemLeft(SALT_SHAKER)
   if left and left > 0 then Record("Salt Shaker", left) end
+  -- Transmutes this character never cast with the addon watching. They can share one cooldown,
+  -- so several may report the same end time: keep one (Arcanite first, else the first by name)
+  -- and skip it entirely if a transmute with that end time is already saved for this character.
+  local found = {}
+  for id, fallback in pairs(TRANSMUTES) do
+    local tleft = SpellLeft(id)
+    if tleft and tleft > 0 then
+      local ok, name = pcall(SpellName, id)
+      name = (ok and type(name) == "string" and name:find("^Transmute")) and name or fallback
+      found[#found + 1] = { name = name, left = tleft, arcanite = id == 17187 }
+    end
+  end
+  table.sort(found, function(a, b)
+    if a.arcanite ~= b.arcanite then return a.arcanite end
+    return a.name < b.name
+  end)
+  local now, mine = time(), db.chars[me] or {}
+  local done = {}
+  for _, t in ipairs(found) do
+    local ready = now + math.floor(t.left)
+    local dup = false
+    for name, r in pairs(mine) do
+      if name:find("^Transmute") and math.abs(r - ready) <= 60 then dup = true end
+    end
+    for _, r in ipairs(done) do if math.abs(r - ready) <= 60 then dup = true end end
+    if not dup then
+      Record(t.name, t.left)
+      mine = db.chars[me]
+      done[#done + 1] = ready
+    end
+  end
 end
 
 local function Tracked(name)
@@ -566,6 +614,11 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
     -- spellID can be a secret value in combat on Forever; pcall keeps it safe
     local ok, name = pcall(SpellName, spellID)
+    if not (ok and type(name) == "string" and Tracked(name)) then
+      -- a known transmute whose name didn't come back as "Transmute: ..." still counts
+      local okId, tname = pcall(function() return TRANSMUTES[spellID] end)
+      ok, name = okId and tname ~= nil, tname
+    end
     if ok and type(name) == "string" and Tracked(name) then
       db.ids[name] = spellID -- remembered so later logins can read its cooldown
       C_Timer.After(0.5, function() -- the cooldown starts just after the cast event
