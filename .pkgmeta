@@ -1,0 +1,7 @@
+package-as: ProfessionCDTracker
+
+ignore:
+  - tests
+  - tools
+  - README.md
+  - .gitignore
