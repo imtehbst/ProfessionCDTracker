@@ -43,6 +43,7 @@ local function Display(char) return (char:gsub("%-", " ")) end
 local me -- this character's name (set at login)
 local db -- ProfessionCDTrackerDB
 local queue, queued = {}, {}   -- entries waiting to be sent to the guild
+local heard, heardN = {}, 0    -- "char;name" -> number of the message it last came in (see QueueAll)
 
 -- The window: a normal WoW panel with a title and an X, hidden until opened (minimap button
 -- or /profcd). Esc closes it. Falls back to a plain dark panel if the template is missing.
@@ -67,8 +68,22 @@ local title = f.TitleText or f.title
 local function SetTitle(s) if type(title) == "table" then title:SetText(s) end end
 SetTitle("Profession cooldowns")
 local TOP = plain and 12 or 32 -- room for the template's title bar
-local text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-text:SetPoint("TOPLEFT", 14, -TOP); text:SetJustifyH("LEFT")
+-- The list sits in a scroll frame, so a long guild list scrolls instead of running off the
+-- screen. The scroll bar only shows when the list is taller than the room it gets.
+local okScroll, scroll = pcall(CreateFrame, "ScrollFrame", "ProfessionCDTrackerScroll", f, "UIPanelScrollFrameTemplate")
+if not okScroll then scroll = CreateFrame("ScrollFrame", "ProfessionCDTrackerScroll", f) end
+scroll:SetPoint("TOPLEFT", 14, -TOP)
+scroll:EnableMouseWheel(true)
+scroll:SetScript("OnMouseWheel", function(s, delta)
+  local range = s:GetVerticalScrollRange() or 0
+  s:SetVerticalScroll(math.max(0, math.min(range, (s:GetVerticalScroll() or 0) - delta * 40)))
+end)
+local scrollChild = CreateFrame("Frame", nil, scroll)
+scrollChild:SetSize(1, 1)
+scroll:SetScrollChild(scrollChild)
+local scrollBar = scroll.ScrollBar or _G.ProfessionCDTrackerScrollScrollBar
+local text = scrollChild:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+text:SetPoint("TOPLEFT"); text:SetJustifyH("LEFT")
 
 -- Seconds left from a (start, duration) pair, or nil when there is no real cooldown
 local function Left(start, duration)
@@ -163,10 +178,16 @@ local function Lines(onlyMine)
   return lines
 end
 
--- shortcut: no scroll bar; a very long guild list makes a tall window. Add a ScrollFrame if that happens.
 local function Show(str)
   text:SetText(str)
-  f:SetSize(math.max(220, text:GetStringWidth() + 28), text:GetStringHeight() + TOP + 14)
+  local w, h = text:GetStringWidth() or 0, text:GetStringHeight() or 0
+  local room = math.max(200, (UIParent:GetHeight() or 768) * 0.7 - TOP - 14)
+  local scrolls = h > room
+  scrollChild:SetSize(math.max(1, w), math.max(1, h))
+  scroll:SetSize(math.max(1, w), math.min(h, room))
+  if type(scrollBar) == "table" then scrollBar:SetShown(scrolls) end
+  if not scrolls then scroll:SetVerticalScroll(0) end
+  f:SetSize(math.max(220, w + 28 + (scrolls and 24 or 0)), math.min(h, room) + TOP + 14)
 end
 
 -- Optional always-on box (the original look): only My characters, so guildies don't crowd the screen.
@@ -192,10 +213,13 @@ end
 
 -- Guildies only show in the window opened by /profcd guild; everywhere else is My characters
 local guildView = false
+-- Only what's on screen is redrawn; a closed window or box costs nothing.
 local function Refresh()
-  Show(Text(not guildView))
-  boxText:SetText("|cffd0a0ffProfession cooldowns|r\n" .. Text(true))
-  box:SetSize(math.max(140, boxText:GetStringWidth() + 16), boxText:GetStringHeight() + 16)
+  if f:IsShown() then Show(Text(not guildView)) end
+  if box:IsShown() then
+    boxText:SetText("|cffd0a0ffProfession cooldowns|r\n" .. Text(true))
+    box:SetSize(math.max(140, boxText:GetStringWidth() + 16), boxText:GetStringHeight() + 16)
+  end
 end
 
 -- Open/close the window; guild = true shows everyone, false only My characters.
@@ -204,8 +228,8 @@ local function Toggle(guild)
   if f:IsShown() and guildView == guild then f:Hide() return end
   guildView = guild
   SetTitle(guild and "Guild cooldowns" or "Profession cooldowns")
-  Refresh()
   f:Show()
+  Refresh()
 end
 
 local function SetPinned(on)
@@ -335,15 +359,24 @@ local function CheckReady()
 end
 
 -- Guild sync ------------------------------------------------------------------------
+local Pump, pumper -- the send timer runs only while something is waiting to go out
 local function Queue(char, name)
   local key = char .. ";" .. name
   if not queued[key] then queued[key] = true; queue[#queue + 1] = key end
+  if not pumper then pumper = C_Timer.NewTicker(1.1, function() Pump() end) end
 end
 
-local function QueueAll(onlyMine)
+-- which: "mine" = this account's characters, "others" = everyone else's, nil = all.
+-- since: with "others", skip what someone else has sent since message number `since`
+-- (a hello), as the guild, the new player included, has just heard it.
+local function QueueAll(which, since)
   for char, cds in pairs(db.chars) do
-    if not onlyMine or db.mine[char] then
-      for name in pairs(cds) do Queue(char, name) end
+    local mine = db.mine[char] and true or false
+    if which == nil or mine == (which == "mine") then
+      for name in pairs(cds) do
+        local key = char .. ";" .. name
+        if mine or not (since and heard[key] and heard[key] > since) then Queue(char, name) end
+      end
     end
   end
 end
@@ -369,8 +402,12 @@ end
 
 -- One message a second keeps us under the game's addon-message rate limit.
 -- Forever may block addon messages in combat or instances, so wait until out.
-local function Pump()
-  if #queue == 0 or Blocked() then return end
+Pump = function()
+  if #queue == 0 then
+    if pumper then pumper:Cancel(); pumper = nil end
+    return
+  end
+  if Blocked() then return end
   local key = table.remove(queue, 1)
   queued[key] = nil
   local char, name = key:match("^(.-);(.+)$")
@@ -388,8 +425,13 @@ local function Receive(text, sender)
   Debug("got " .. text .. " from " .. tostring(sender))
   if sender == me then return end
   if text == "H" then
-    -- answer a hello after a random pause so a whole guild doesn't reply at once
-    C_Timer.After(1 + math.random() * 4, function() QueueAll(false) end)
+    -- answer a hello after a random pause so a whole guild doesn't reply at once.
+    -- Own characters first; other people's only later, so anyone online has sent their own
+    -- by then and our copy is dropped (Receive unqueues what someone else already said).
+    -- Only offline players' cooldowns get passed on, once.
+    C_Timer.After(1 + math.random() * 4, function() QueueAll("mine") end)
+    local since = heardN
+    C_Timer.After(10 + math.random() * 10, function() QueueAll("others", since) end)
     return
   end
   local gone, goneName = text:match("^X;([^;]+);([^;]+)$") -- a character dropped a cooldown (/profcd clear)
@@ -415,6 +457,8 @@ local function Receive(text, sender)
     db.chars[old] = nil
   end
   db.chars[char] = db.chars[char] or {}
+  heardN = heardN + 1
+  heard[char .. ";" .. name] = heardN
   local have = db.chars[char][name]
   if not have or ready > have + 60 then
     db.chars[char][name] = ready
@@ -433,8 +477,7 @@ local function Record(name, left)
   local ready = time() + math.floor(left)
   local changed = math.abs((db.chars[me][name] or 0) - ready) > 60
   db.chars[me][name] = ready
-  if changed then Queue(me, name) end
-  Refresh()
+  if changed then Queue(me, name); Refresh() end
 end
 
 -- true / false when the game can say, nil when it can't (then nothing gets cleared)
@@ -538,6 +581,21 @@ f:RegisterEvent("SPELL_UPDATE_COOLDOWN")
 f:RegisterEvent("BAG_UPDATE_COOLDOWN")
 f:RegisterEvent("CHAT_MSG_ADDON")
 pcall(f.RegisterEvent, f, "SPELLS_CHANGED") -- talents learned / unlearned
+f:RegisterEvent("PLAYER_REGEN_ENABLED")
+
+-- SPELL_UPDATE_COOLDOWN fires on every global cooldown, so a fight would reread every
+-- cooldown many times a second. Nothing tracked can be used in combat: wait until it ends,
+-- and out of combat read at most once every 2 seconds however many events come in.
+local checkPending, checkAfterCombat
+local function CheckSoon()
+  if InCombatLockdown() then checkAfterCombat = true return end
+  if checkPending then return end
+  checkPending = true
+  C_Timer.After(2, function()
+    checkPending = nil
+    if db and me then Check() end
+  end)
+end
 f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   local spellID = a3
   if event == "SPELLS_CHANGED" then
@@ -593,15 +651,14 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     if not ok then print("|cffd0a0ffProfCD:|r couldn't read cooldowns: " .. tostring(err)) end
     db.alerted = db.alerted or {}
     PlacePopup()
-    C_Timer.NewTicker(30, function() Refresh(); CheckReady() end)
+    C_Timer.NewTicker(30, function() Refresh(); CheckReady() end) -- Refresh skips what's hidden
     C_Timer.After(5, CheckReady) -- one that came up while logged off pops once the UI is up
     C_Timer.After(15, DropUnknown) -- a talent dropped while this addon was old / off
-    C_Timer.NewTicker(1.1, Pump)
     -- each update goes out once; a dropped send (throttle, other client on a loading screen)
     -- left the hunter showing Sy's Dedicated Study READY for hours. Repeat ours every 10 min.
-    C_Timer.NewTicker(600, function() QueueAll(true) end)
+    C_Timer.NewTicker(600, function() QueueAll("mine") end)
     C_Timer.After(10, function() -- guild roster is ready by then
-      QueueAll(true)
+      QueueAll("mine")
       if not Blocked() then Send("H") end
     end)
     local ready = {} -- login message: My characters only
@@ -625,8 +682,10 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
         Record(name, SpellLeft(spellID) or DEFAULT_CD[name] or 86400)
       end)
     end
+  elseif event == "PLAYER_REGEN_ENABLED" then
+    if checkAfterCombat and db then checkAfterCombat = nil; CheckSoon() end
   elseif db then
-    Check()
+    CheckSoon()
   end
 end)
 
@@ -788,7 +847,7 @@ SlashCmdList.PROFCD = function(msg)
   elseif cmd == "guild" then
     Toggle(true)
   elseif cmd == "sync" then
-    QueueAll(true)
+    QueueAll("mine")
     local why = Blocked()
     if why then print("|cffd0a0ffProfCD:|r " .. #queue .. " cooldowns waiting: " .. why) return end
     if Send("H") then print("|cffd0a0ffProfCD:|r asked the guild and sending " .. #queue .. " cooldowns")

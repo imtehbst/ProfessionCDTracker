@@ -14,11 +14,12 @@ Nothing sits on your screen. A **minimap button** (the Grumpy Shark) shows **My 
 
 Everyone in your guild with the addon shares what they know over hidden addon messages:
 
-- At login the addon says hello to the guild. Anyone online with it replies with every cooldown they know about, including other people's.
+- At login the addon says hello to the guild. Anyone online with it replies with their own characters' cooldowns first. A little later they pass on other people's, skipping any that someone already sent, so each cooldown goes out about once.
 - When you use a cooldown, it tells the guild straight away, and repeats your characters' cooldowns every 10 minutes in case a message got lost.
 - Newest wins. Because everyone passes everything on, you see a guildie's cooldowns even if they logged off hours ago, as long as someone who saw them is online.
 - Your **second account** works the same way. Put a character from it in the guild and its alts show up on your main.
 - Messages are only sent out of combat, one per second. Anything new waits until you're out. A message the game refuses is tried again.
+- It stays light on the game: cooldowns aren't reread in combat, the send timer only runs while something is waiting, and a closed window isn't redrawn. A long guild list scrolls.
 
 ## Two WoW accounts on one PC
 

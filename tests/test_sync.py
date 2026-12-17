@@ -52,7 +52,12 @@ C_Spell = {
 C_Container = { GetItemCooldown = function(id) local c = ITEMCD[id] or {0, 0}; return c[1], c[2], 1 end }
 C_Timer = {
   After = function(_, fn) timers[#timers + 1] = fn end,
-  NewTicker = function(s, fn) tickers[#tickers + 1] = { s = s, fn = fn } end,
+  NewTicker = function(s, fn)
+    local t = { s = s, fn = fn }
+    t.Cancel = function(self) self.s = math.huge end
+    tickers[#tickers + 1] = t
+    return t
+  end,
 }
 C_ChatInfo = {
   RegisterAddonMessagePrefix = function() end,
@@ -113,13 +118,13 @@ for setup in ['GetNormalizedRealmName = function() return "" end',
               'GetNormalizedRealmName = nil; GetRealmName = function() return "" end']:
     X = lupa.LuaRuntime(unpack_returned_tuples=True); X.execute(MOCK); X.globals().PLAYER = "Solo"
     X.execute(setup); X.execute(ADDON); X.execute('fire("PLAYER_LOGIN")')
-    X.execute('CD[18560] = { CLOCK, 1000 }; fire("SPELL_UPDATE_COOLDOWN")')
+    X.execute('CD[18560] = { CLOCK, 1000 }; fire("SPELL_UPDATE_COOLDOWN"); runTimers()')
     t = X.eval("fontstring.text")
     assert "error" not in t and "Solo" in t and "Mooncloth" in t, t
 
 # a secret value from the cooldown API is skipped, not a Lua error
 S = client("Secret", 'C_Spell.GetSpellCooldown = function() return { startTime = setmetatable({}, { __lt = function() error("secret") end }), duration = 5 } end')
-S.execute('fire("SPELL_UPDATE_COOLDOWN")')
+S.execute('fire("SPELL_UPDATE_COOLDOWN"); runTimers()')
 assert "error" not in S.eval("fontstring.text")
 
 B = client("Guildie")
@@ -152,7 +157,7 @@ A.execute('fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 999)'); A.execute(
 assert A.eval('ProfessionCDTrackerDB.chars["Styles"]["Dedicated Study"]') == 1000000 + 23 * 3600
 
 # Salt Shaker item cooldown is picked up on BAG_UPDATE_COOLDOWN
-A.execute("ITEMCD[15846] = { CLOCK, 3 * 86400 }"); A.execute('fire("BAG_UPDATE_COOLDOWN")')
+A.execute("ITEMCD[15846] = { CLOCK, 3 * 86400 }"); A.execute('fire("BAG_UPDATE_COOLDOWN"); runTimers()')
 assert A.eval('ProfessionCDTrackerDB.chars["Styles"]["Salt Shaker"]') == 1000000 + 3 * 86400
 
 # --- C logs in later with nothing: B (who has A's data) answers C's hello for A
@@ -395,3 +400,40 @@ MAG.execute('KNOWN[999] = true; fire("SPELL_UPDATE_COOLDOWN"); runTimers()')
 assert MAG.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') is not None
 
 print("ProfessionCDTracker self-check: all passed")
+
+# --- 1.33: lighter on the client and on guild traffic
+# cooldown events in combat (every global cooldown) read nothing until combat ends
+Q = client("Quiet")
+Q.execute('runTimers(); timers = {}; InCombatLockdown = function() return true end')
+Q.execute('CD[18560] = { CLOCK, 1000 }; for _ = 1, 20 do fire("SPELL_UPDATE_COOLDOWN") end')
+assert Q.eval('#timers') == 0 and Q.eval('ProfessionCDTrackerDB.chars.Quiet') is None
+Q.execute('InCombatLockdown = function() return false end; fire("PLAYER_REGEN_ENABLED")')
+assert Q.eval('#timers') == 1  # one read for the whole fight
+Q.execute('runTimers()')
+assert Q.eval('ProfessionCDTrackerDB.chars.Quiet.Mooncloth') is not None
+# out of combat, a burst of events is one read
+Q.execute('for _ = 1, 20 do fire("SPELL_UPDATE_COOLDOWN") end')
+assert Q.eval('#timers') == 1
+Q.execute('runTimers()')
+# the send timer stops once the queue is empty
+Q.execute('pump()')
+assert not any(Q.eval('tickers')[i].s < 2 for i in range(1, len(Q.eval('tickers')) + 1))
+# a closed window and box are not redrawn
+Q.execute('frames.ProfessionCDTrackerFrame.IsShown = function() return false end; frames.ProfessionCDTrackerBox.IsShown = function() return false end; fontstrings[1].text = "untouched"')
+Q.execute('for _, t in ipairs(tickers) do if t.s == 30 then t.fn() end end')
+assert Q.eval('fontstrings[1].text') == "untouched"
+
+# a hello is answered with own characters first; another player's cooldown that its owner
+# (or anyone) already sent after the hello isn't sent again
+G1 = client("Gone", 'CD = { [18560] = { 500, 100000 } }')
+G2 = client("Here", 'ProfessionCDTrackerDB = { chars = { Gone = { Mooncloth = 1100000 }, Online = { Mooncloth = 1050000 } } }; CD = { [18560] = { 500, 50000 } }')
+G2.execute('runTimers(); pump(); outbox = {}')
+G2.globals().fire("CHAT_MSG_ADDON", "ProfCD", "H", "GUILD", "New")
+G2.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Online;Mooncloth;50000", "GUILD", "Online")  # Online answers for itself
+G2.execute('runTimers(); pump()')
+sent = [G2.eval('outbox')[i][2] for i in range(1, len(G2.eval('outbox')) + 1)]
+assert sent[0].startswith("D;Here;"), sent
+assert any(m.startswith("D;Gone;") for m in sent), sent
+assert not any(m.startswith("D;Online;") for m in sent), sent
+
+print("1.33 checks: all passed")
