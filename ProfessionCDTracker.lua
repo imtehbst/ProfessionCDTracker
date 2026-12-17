@@ -24,6 +24,9 @@ local TRANSMUTES = {
   [17565] = "Transmute: Life to Earth",
   [17566] = "Transmute: Earth to Life",
 }
+-- Talents' spell IDs, so a dropped talent is noticed even when this account's saved ID is gone
+-- (a "Clear a cooldown" on any character forgets it account-wide).
+local TALENTS = { ["Dedicated Study"] = 1225469 }
 local PREFIX = "ProfCD"
 local MAX_AGE = 30 * 86400     -- entries READY for longer than this are dropped
 local MAX_LEFT = 7 * 86400     -- no tracked cooldown is longer (Mooncloth 4d); more = bad data, ignored
@@ -43,6 +46,8 @@ local function Display(char) return (char:gsub("%-", " ")) end
 local me -- this character's name (set at login)
 local db -- ProfessionCDTrackerDB
 local queue, queued = {}, {}   -- entries waiting to be sent to the guild
+local heard, heardN = {}, 0    -- "char;name" -> number of the message it last came in (see QueueAll)
+local told = {}                -- "char;name" of ours a guildie still had: X already repeated this session
 
 -- The window: a normal WoW panel with a title and an X, hidden until opened (minimap button
 -- or /profcd). Esc closes it. Falls back to a plain dark panel if the template is missing.
@@ -67,8 +72,22 @@ local title = f.TitleText or f.title
 local function SetTitle(s) if type(title) == "table" then title:SetText(s) end end
 SetTitle("Profession cooldowns")
 local TOP = plain and 12 or 32 -- room for the template's title bar
-local text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-text:SetPoint("TOPLEFT", 14, -TOP); text:SetJustifyH("LEFT")
+-- The list sits in a scroll frame, so a long guild list scrolls instead of running off the
+-- screen. The scroll bar only shows when the list is taller than the room it gets.
+local okScroll, scroll = pcall(CreateFrame, "ScrollFrame", "ProfessionCDTrackerScroll", f, "UIPanelScrollFrameTemplate")
+if not okScroll then scroll = CreateFrame("ScrollFrame", "ProfessionCDTrackerScroll", f) end
+scroll:SetPoint("TOPLEFT", 14, -TOP)
+scroll:EnableMouseWheel(true)
+scroll:SetScript("OnMouseWheel", function(s, delta)
+  local range = s:GetVerticalScrollRange() or 0
+  s:SetVerticalScroll(math.max(0, math.min(range, (s:GetVerticalScroll() or 0) - delta * 40)))
+end)
+local scrollChild = CreateFrame("Frame", nil, scroll)
+scrollChild:SetSize(1, 1)
+scroll:SetScrollChild(scrollChild)
+local scrollBar = scroll.ScrollBar or _G.ProfessionCDTrackerScrollScrollBar
+local text = scrollChild:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+text:SetPoint("TOPLEFT"); text:SetJustifyH("LEFT")
 
 -- Seconds left from a (start, duration) pair, or nil when there is no real cooldown
 local function Left(start, duration)
@@ -163,10 +182,16 @@ local function Lines(onlyMine)
   return lines
 end
 
--- shortcut: no scroll bar; a very long guild list makes a tall window. Add a ScrollFrame if that happens.
 local function Show(str)
   text:SetText(str)
-  f:SetSize(math.max(220, text:GetStringWidth() + 28), text:GetStringHeight() + TOP + 14)
+  local w, h = text:GetStringWidth() or 0, text:GetStringHeight() or 0
+  local room = math.max(200, (UIParent:GetHeight() or 768) * 0.7 - TOP - 14)
+  local scrolls = h > room
+  scrollChild:SetSize(math.max(1, w), math.max(1, h))
+  scroll:SetSize(math.max(1, w), math.min(h, room))
+  if type(scrollBar) == "table" then scrollBar:SetShown(scrolls) end
+  if not scrolls then scroll:SetVerticalScroll(0) end
+  f:SetSize(math.max(220, w + 28 + (scrolls and 24 or 0)), math.min(h, room) + TOP + 14)
 end
 
 -- Optional always-on box (the original look): only My characters, so guildies don't crowd the screen.
@@ -192,10 +217,13 @@ end
 
 -- Guildies only show in the window opened by /profcd guild; everywhere else is My characters
 local guildView = false
+-- Only what's on screen is redrawn; a closed window or box costs nothing.
 local function Refresh()
-  Show(Text(not guildView))
-  boxText:SetText("|cffd0a0ffProfession cooldowns|r\n" .. Text(true))
-  box:SetSize(math.max(140, boxText:GetStringWidth() + 16), boxText:GetStringHeight() + 16)
+  if f:IsShown() then Show(Text(not guildView)) end
+  if box:IsShown() then
+    boxText:SetText("|cffd0a0ffProfession cooldowns|r\n" .. Text(true))
+    box:SetSize(math.max(140, boxText:GetStringWidth() + 16), boxText:GetStringHeight() + 16)
+  end
 end
 
 -- Open/close the window; guild = true shows everyone, false only My characters.
@@ -204,8 +232,8 @@ local function Toggle(guild)
   if f:IsShown() and guildView == guild then f:Hide() return end
   guildView = guild
   SetTitle(guild and "Guild cooldowns" or "Profession cooldowns")
-  Refresh()
   f:Show()
+  Refresh()
 end
 
 local function SetPinned(on)
@@ -334,16 +362,45 @@ local function CheckReady()
   if #lines > 0 then Popup(lines, icon) end
 end
 
+-- true / false when the game can say, nil when it can't (then nothing gets cleared)
+local function KnowsSpell(id)
+  local answered
+  for _, fn in ipairs({ IsPlayerSpell, IsSpellKnown, C_SpellBook and C_SpellBook.IsSpellKnown }) do
+    local ok, v = pcall(fn, id)
+    if ok and v then return true end
+    if ok and v ~= nil then answered = false end
+  end
+  return answered
+end
+
+-- A talent (Dedicated Study) this character no longer has.
+-- shortcut: recipes (Mooncloth, Transmute*) and the Salt Shaker item are never "dropped", because the
+-- spell APIs may not see tradeskill recipes and a banked shaker looks missing; dropping a
+-- profession still needs "Clear a cooldown".
+local function Dropped(name, id)
+  return id and name ~= "Mooncloth" and name ~= "Salt Shaker" and not name:find("^Transmute")
+    and KnowsSpell(id) == false
+end
+
 -- Guild sync ------------------------------------------------------------------------
+local Pump, pumper -- the send timer runs only while something is waiting to go out
 local function Queue(char, name)
   local key = char .. ";" .. name
   if not queued[key] then queued[key] = true; queue[#queue + 1] = key end
+  if not pumper then pumper = C_Timer.NewTicker(1.1, function() Pump() end) end
 end
 
-local function QueueAll(onlyMine)
+-- which: "mine" = this account's characters, "others" = everyone else's, nil = all.
+-- since: with "others", skip what someone else has sent since message number `since`
+-- (a hello), as the guild, the new player included, has just heard it.
+local function QueueAll(which, since)
   for char, cds in pairs(db.chars) do
-    if not onlyMine or db.mine[char] then
-      for name in pairs(cds) do Queue(char, name) end
+    local mine = db.mine[char] and true or false
+    if which == nil or mine == (which == "mine") then
+      for name in pairs(cds) do
+        local key = char .. ";" .. name
+        if mine or not (since and heard[key] and heard[key] > since) then Queue(char, name) end
+      end
     end
   end
 end
@@ -369,8 +426,12 @@ end
 
 -- One message a second keeps us under the game's addon-message rate limit.
 -- Forever may block addon messages in combat or instances, so wait until out.
-local function Pump()
-  if #queue == 0 or Blocked() then return end
+Pump = function()
+  if #queue == 0 then
+    if pumper then pumper:Cancel(); pumper = nil end
+    return
+  end
+  if Blocked() then return end
   local key = table.remove(queue, 1)
   queued[key] = nil
   local char, name = key:match("^(.-);(.+)$")
@@ -388,13 +449,20 @@ local function Receive(text, sender)
   Debug("got " .. text .. " from " .. tostring(sender))
   if sender == me then return end
   if text == "H" then
-    -- answer a hello after a random pause so a whole guild doesn't reply at once
-    C_Timer.After(1 + math.random() * 4, function() QueueAll(false) end)
+    -- answer a hello after a random pause so a whole guild doesn't reply at once.
+    -- Own characters first; other people's only later, so anyone online has sent their own
+    -- by then and our copy is dropped (Receive unqueues what someone else already said).
+    -- Only offline players' cooldowns get passed on, once.
+    C_Timer.After(1 + math.random() * 4, function() QueueAll("mine") end)
+    local since = heardN
+    C_Timer.After(10 + math.random() * 10, function() QueueAll("others", since) end)
     return
   end
   local gone, goneName = text:match("^X;([^;]+);([^;]+)$") -- a character dropped a cooldown (/profcd clear)
   if gone then
     if not db.mine[gone] and db.chars[gone] and db.chars[gone][goneName] then
+      -- remember it: a guildie who was offline for the X would otherwise pass the old copy back
+      db.gone[gone .. ";" .. goneName] = math.max(db.chars[gone][goneName], time())
       db.chars[gone][goneName] = nil
       Unqueue(gone .. ";" .. goneName)
       Refresh()
@@ -403,9 +471,26 @@ local function Receive(text, sender)
   end
   local char, name, left = text:match("^D;([^;]+);([^;]+);(%-?%d+)$")
   left = tonumber(left)
-  if not left or db.mine[char] or db.ignore[char] or left < -MAX_AGE or left > MAX_LEFT then return end
+  if not left then return end
+  local key = char .. ";" .. name
+  if db.mine[char] then
+    -- seen in game: Mag Mag's dropped Dedicated Study kept coming back READY from guildies
+    -- who missed the X. The owner says it again, once per session, when the game confirms
+    -- this character doesn't know the talent (never for recipes: another PC may have the newer data).
+    if char == me and not (db.chars[me] and db.chars[me][name]) and not told[key]
+      and Dropped(name, db.ids[name] or TALENTS[name]) then
+      told[key] = true
+      Send("X;" .. char .. ";" .. name)
+    end
+    return
+  end
+  if db.ignore[char] or left < -MAX_AGE or left > MAX_LEFT then return end
   -- time left, not a clock time: each PC's clock can be a little off
   local ready = time() + left
+  -- cleared (X or a hand clear): only a newer use brings it back, not someone's old copy
+  local gone = db.gone[key]
+  if gone and ready <= gone + 60 then Unqueue(key) return end
+  db.gone[key] = nil
   -- versions before 1.18 sent first names only ("Sy"); fold that old copy into the full name
   -- shortcut: if a character really has no surname and shares the first name, its row merges in; key it apart if seen.
   local old = First(char)
@@ -415,6 +500,8 @@ local function Receive(text, sender)
     db.chars[old] = nil
   end
   db.chars[char] = db.chars[char] or {}
+  heardN = heardN + 1
+  heard[key] = heardN
   local have = db.chars[char][name]
   if not have or ready > have + 60 then
     db.chars[char][name] = ready
@@ -433,28 +520,7 @@ local function Record(name, left)
   local ready = time() + math.floor(left)
   local changed = math.abs((db.chars[me][name] or 0) - ready) > 60
   db.chars[me][name] = ready
-  if changed then Queue(me, name) end
-  Refresh()
-end
-
--- true / false when the game can say, nil when it can't (then nothing gets cleared)
-local function KnowsSpell(id)
-  local answered
-  for _, fn in ipairs({ IsPlayerSpell, IsSpellKnown, C_SpellBook and C_SpellBook.IsSpellKnown }) do
-    local ok, v = pcall(fn, id)
-    if ok and v then return true end
-    if ok and v ~= nil then answered = false end
-  end
-  return answered
-end
-
--- A talent (Dedicated Study) this character no longer has.
--- shortcut: recipes (Mooncloth, Transmute*) and the Salt Shaker item are never "dropped", because the
--- spell APIs may not see tradeskill recipes and a banked shaker looks missing; dropping a
--- profession still needs "Clear a cooldown".
-local function Dropped(name, id)
-  return id and name ~= "Mooncloth" and name ~= "Salt Shaker" and not name:find("^Transmute")
-    and KnowsSpell(id) == false
+  if changed then Queue(me, name); Refresh() end
 end
 
 -- Read every cooldown this character can report: known spell IDs plus the Salt Shaker
@@ -519,7 +585,7 @@ end
 -- character's cooldowns whose spell it no longer knows is cleared, here and for the guild.
 local function DropUnknown()
   for _, name in ipairs(Sorted(db.chars[me] or {})) do
-    if Dropped(name, db.ids[name]) then
+    if Dropped(name, db.ids[name] or TALENTS[name]) then
       ClearMine(name, true)
       print("|cffd0a0ffProfCD:|r " .. Display(me) .. " no longer has " .. Label(name) .. ", removed it (and told the guild)")
     end
@@ -538,6 +604,21 @@ f:RegisterEvent("SPELL_UPDATE_COOLDOWN")
 f:RegisterEvent("BAG_UPDATE_COOLDOWN")
 f:RegisterEvent("CHAT_MSG_ADDON")
 pcall(f.RegisterEvent, f, "SPELLS_CHANGED") -- talents learned / unlearned
+f:RegisterEvent("PLAYER_REGEN_ENABLED")
+
+-- SPELL_UPDATE_COOLDOWN fires on every global cooldown, so a fight would reread every
+-- cooldown many times a second. Nothing tracked can be used in combat: wait until it ends,
+-- and out of combat read at most once every 2 seconds however many events come in.
+local checkPending, checkAfterCombat
+local function CheckSoon()
+  if InCombatLockdown() then checkAfterCombat = true return end
+  if checkPending then return end
+  checkPending = true
+  C_Timer.After(2, function()
+    checkPending = nil
+    if db and me then Check() end
+  end)
+end
 f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   local spellID = a3
   if event == "SPELLS_CHANGED" then
@@ -552,6 +633,8 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     db.chars = db.chars or {}
     db.ids = db.ids or {}
     db.ignore = db.ignore or {}
+    db.gone = db.gone or {}
+    for key, t in pairs(db.gone) do if t < time() - MAX_AGE then db.gone[key] = nil end end -- older copies are refused anyway
     db.ids.Mooncloth = MOONCLOTH
     db.mine = db.mine or {}
     db.linked = db.linked or {}
@@ -593,15 +676,14 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     if not ok then print("|cffd0a0ffProfCD:|r couldn't read cooldowns: " .. tostring(err)) end
     db.alerted = db.alerted or {}
     PlacePopup()
-    C_Timer.NewTicker(30, function() Refresh(); CheckReady() end)
+    C_Timer.NewTicker(30, function() Refresh(); CheckReady() end) -- Refresh skips what's hidden
     C_Timer.After(5, CheckReady) -- one that came up while logged off pops once the UI is up
     C_Timer.After(15, DropUnknown) -- a talent dropped while this addon was old / off
-    C_Timer.NewTicker(1.1, Pump)
     -- each update goes out once; a dropped send (throttle, other client on a loading screen)
     -- left the hunter showing Sy's Dedicated Study READY for hours. Repeat ours every 10 min.
-    C_Timer.NewTicker(600, function() QueueAll(true) end)
+    C_Timer.NewTicker(600, function() QueueAll("mine") end)
     C_Timer.After(10, function() -- guild roster is ready by then
-      QueueAll(true)
+      QueueAll("mine")
       if not Blocked() then Send("H") end
     end)
     local ready = {} -- login message: My characters only
@@ -625,8 +707,10 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
         Record(name, SpellLeft(spellID) or DEFAULT_CD[name] or 86400)
       end)
     end
+  elseif event == "PLAYER_REGEN_ENABLED" then
+    if checkAfterCombat and db then checkAfterCombat = nil; CheckSoon() end
   elseif db then
-    Check()
+    CheckSoon()
   end
 end)
 
@@ -639,6 +723,7 @@ local COMMANDS = {
   { "/profcd remove <name>", "take it off again" },
   { "/profcd forget <name>", "delete a character's cooldowns for good" },
   { "/profcd clear <cooldown>", "drop one cooldown this character no longer has, e.g. /profcd clear Dedicated Study" },
+  { "/profcd clear <name> <cooldown>", "drop someone else's stale one here, e.g. /profcd clear Mag Mag Dedicated Study" },
   { "/profcd sync", "ask the guild for cooldowns now (says why if it has to wait)" },
   { "/profcd debug", "print every sync message sent and received" },
   { "/profcd pin", "always-on box on/off (or right-click the minimap button)" },
@@ -777,7 +862,29 @@ SlashCmdList.PROFCD = function(msg)
     end
     Refresh()
   elseif cmd == "clear" and arg ~= "" then
-    -- shortcut: guildies offline when the X goes out keep their copy until MAX_AGE drops it
+    -- "/profcd clear Mag Mag Dedicated Study": someone else's cooldown, here only (their own
+    -- addon may be old or off). Kept off until they use it again; gossip can't bring it back.
+    local low, who, what = arg:lower(), nil, arg
+    for char in pairs(db.chars) do
+      for _, n in ipairs({ Display(char):lower() .. " ", char:lower() .. " " }) do
+        if char ~= me and low:sub(1, #n) == n and (not who or #char > #who) then who, what = char, arg:sub(#n + 1) end
+      end
+    end
+    if who then
+      local hit
+      for name in pairs(db.chars[who]) do
+        if name:lower() == what:lower() or Label(name):lower() == what:lower() then hit = name end
+      end
+      if not hit then print("|cffd0a0ffProfCD:|r " .. Display(who) .. " has no cooldown called " .. what) return end
+      local key = who .. ";" .. hit
+      db.gone[key] = math.max(db.chars[who][hit], time())
+      db.chars[who][hit] = nil
+      Unqueue(key)
+      if db.mine[who] then Send("X;" .. key) end -- this account's own alt: the guild can drop it too
+      Refresh()
+      print("|cffd0a0ffProfCD:|r cleared " .. Label(hit) .. " from " .. Display(who) .. "; it shows again when they next use it")
+      return
+    end
     local cds, hit = db.chars[me] or {}, nil
     for name in pairs(cds) do
       if name:lower() == arg:lower() or Label(name):lower() == arg:lower() then hit = name end
@@ -788,7 +895,7 @@ SlashCmdList.PROFCD = function(msg)
   elseif cmd == "guild" then
     Toggle(true)
   elseif cmd == "sync" then
-    QueueAll(true)
+    QueueAll("mine")
     local why = Blocked()
     if why then print("|cffd0a0ffProfCD:|r " .. #queue .. " cooldowns waiting: " .. why) return end
     if Send("H") then print("|cffd0a0ffProfCD:|r asked the guild and sending " .. #queue .. " cooldowns")
@@ -959,9 +1066,21 @@ ShowMain = function()
         function(c) Run("remove " .. Display(c)) end, "Nobody added yet")
     end },
     { "Clear a cooldown...", function()
-      NamePage("Clear a cooldown", Sorted(db.chars[me] or {}), function(n) return "Clear " .. Label(n) end,
-        function(n) Run("clear " .. n) end, Display(me) .. " has no cooldowns saved",
-        "For one " .. Display(me) .. " no longer has (e.g. a dropped talent).\nIt comes back next time you use it.")
+      local items = {}
+      for _, n in ipairs(Sorted(db.chars[me] or {})) do items[#items + 1] = { "Clear " .. Label(n), function() Run("clear " .. n) end } end
+      if #items == 0 then items[1] = { Display(me) .. " has no cooldowns saved" } end
+      items[#items + 1] = { header = "Someone else" }
+      items[#items + 1] = { "Another character...", function()
+        local names = {}
+        for _, c in ipairs(Sorted(db.chars)) do if c ~= me and next(db.chars[c]) then names[#names + 1] = c end end
+        NamePage("Clear whose cooldown?", names, Display, function(c)
+          NamePage("Clear a cooldown", Sorted(db.chars[c]), function(n) return "Clear " .. Label(n) end,
+            function(n) Run("clear " .. Display(c) .. " " .. n) end, Display(c) .. " has no cooldowns saved",
+            "Removes it here only. It shows again\nwhen " .. Display(c) .. " next uses it.")
+        end, "No other characters saved")
+      end }
+      ShowPage("Clear a cooldown", items,
+        "For one a character no longer has (e.g. a dropped talent).\nIt comes back next time it is used.", true)
     end },
     { "Forget a character...", function()
       local names = {}
