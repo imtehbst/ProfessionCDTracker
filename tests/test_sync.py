@@ -497,3 +497,20 @@ press("Clear a cooldown..."); press("Another character..."); press("Mag Mag"); p
 assert V.eval('ProfessionCDTrackerDB.chars["Mag-Mag"].Mooncloth') is None
 
 print("1.34 checks: all passed")
+
+# --- 1.35: less work per cast and per sync message
+C = client("Caster")
+C.execute('runTimers(); timers = {}; InCombatLockdown = function() return true end')
+C.execute('for _ = 1, 20 do fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 17187) end')
+assert C.eval('#timers') == 0  # casts in combat are skipped outright
+C.execute('InCombatLockdown = function() return false end; fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 17187); runTimers()')
+assert C.eval('ProfessionCDTrackerDB.chars.Caster["Transmute: Arcanite"]') is not None  # out of combat it still records
+# debug off: sends and receives print nothing; debug on: they do
+C.execute('printed = {}; pump()')
+C.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Other;Mooncloth;5000", "GUILD", "Other")
+assert C.eval('#printed') == 0
+C.execute('ProfessionCDTrackerDB.debug = true')
+C.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Other2;Mooncloth;5000", "GUILD", "Other2")
+assert C.eval('#printed') == 1
+
+print("1.35 checks: all passed")

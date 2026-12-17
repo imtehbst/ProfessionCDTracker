@@ -405,14 +405,16 @@ local function QueueAll(which, since)
   end
 end
 
-local function Debug(s) if db and db.debug then print("|cffd0a0ffProfCD debug:|r " .. s) end end
+-- callers check Debugging() first, so the message string is only built while debug is on
+local function Debugging() return db and db.debug end
+local function Debug(s) print("|cffd0a0ffProfCD debug:|r " .. s) end
 
 -- Newer clients return a result code (0 = sent) instead of raising an error, so check both
 local function Send(text)
   local fn = C_ChatInfo and C_ChatInfo.SendAddonMessage or SendAddonMessage
   local ok, result = pcall(fn, PREFIX, text, "GUILD")
   local sent = ok and (result == nil or result == true or result == 0)
-  Debug("send " .. text .. " -> " .. (sent and "ok" or ("FAILED " .. tostring(result))))
+  if Debugging() then Debug("send " .. text .. " -> " .. (sent and "ok" or ("FAILED " .. tostring(result)))) end
   return sent
 end
 
@@ -446,7 +448,7 @@ local function Unqueue(key)
 end
 
 local function Receive(text, sender)
-  Debug("got " .. text .. " from " .. tostring(sender))
+  if Debugging() then Debug("got " .. text .. " from " .. tostring(sender)) end
   if sender == me then return end
   if text == "H" then
     -- answer a hello after a random pause so a whole guild doesn't reply at once.
@@ -564,6 +566,9 @@ local function Check()
     end
   end
 end
+
+-- one shared function (not a new one per cast) for the pcall in the cast handler
+local function TransmuteFor(id) return TRANSMUTES[id] end
 
 local function Tracked(name)
   return name and not NO_CD[name] and (name == "Mooncloth" or name == "Dedicated Study" or name:find("^Transmute") ~= nil)
@@ -694,11 +699,13 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     end
     if #ready > 0 then print("|cffd0a0ffProfCD:|r ready: " .. table.concat(ready, ", ")) end
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-    -- spellID can be a secret value in combat on Forever; pcall keeps it safe
+    -- nothing tracked can be cast in combat, so skip every in-combat cast without a lookup
+    if InCombatLockdown() then return end
+    -- spellID can be a secret value on Forever; pcall keeps it safe
     local ok, name = pcall(SpellName, spellID)
     if not (ok and type(name) == "string" and Tracked(name)) then
       -- a known transmute whose name didn't come back as "Transmute: ..." still counts
-      local okId, tname = pcall(function() return TRANSMUTES[spellID] end)
+      local okId, tname = pcall(TransmuteFor, spellID)
       ok, name = okId and tname ~= nil, tname
     end
     if ok and type(name) == "string" and Tracked(name) then
