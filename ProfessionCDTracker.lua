@@ -24,6 +24,9 @@ local TRANSMUTES = {
   [17565] = "Transmute: Life to Earth",
   [17566] = "Transmute: Earth to Life",
 }
+-- Talents' spell IDs, so a dropped talent is noticed even when this account's saved ID is gone
+-- (a "Clear a cooldown" on any character forgets it account-wide).
+local TALENTS = { ["Dedicated Study"] = 1225469 }
 local PREFIX = "ProfCD"
 local MAX_AGE = 30 * 86400     -- entries READY for longer than this are dropped
 local MAX_LEFT = 7 * 86400     -- no tracked cooldown is longer (Mooncloth 4d); more = bad data, ignored
@@ -44,6 +47,7 @@ local me -- this character's name (set at login)
 local db -- ProfessionCDTrackerDB
 local queue, queued = {}, {}   -- entries waiting to be sent to the guild
 local heard, heardN = {}, 0    -- "char;name" -> number of the message it last came in (see QueueAll)
+local told = {}                -- "char;name" of ours a guildie still had: X already repeated this session
 
 -- The window: a normal WoW panel with a title and an X, hidden until opened (minimap button
 -- or /profcd). Esc closes it. Falls back to a plain dark panel if the template is missing.
@@ -358,6 +362,26 @@ local function CheckReady()
   if #lines > 0 then Popup(lines, icon) end
 end
 
+-- true / false when the game can say, nil when it can't (then nothing gets cleared)
+local function KnowsSpell(id)
+  local answered
+  for _, fn in ipairs({ IsPlayerSpell, IsSpellKnown, C_SpellBook and C_SpellBook.IsSpellKnown }) do
+    local ok, v = pcall(fn, id)
+    if ok and v then return true end
+    if ok and v ~= nil then answered = false end
+  end
+  return answered
+end
+
+-- A talent (Dedicated Study) this character no longer has.
+-- shortcut: recipes (Mooncloth, Transmute*) and the Salt Shaker item are never "dropped", because the
+-- spell APIs may not see tradeskill recipes and a banked shaker looks missing; dropping a
+-- profession still needs "Clear a cooldown".
+local function Dropped(name, id)
+  return id and name ~= "Mooncloth" and name ~= "Salt Shaker" and not name:find("^Transmute")
+    and KnowsSpell(id) == false
+end
+
 -- Guild sync ------------------------------------------------------------------------
 local Pump, pumper -- the send timer runs only while something is waiting to go out
 local function Queue(char, name)
@@ -437,6 +461,8 @@ local function Receive(text, sender)
   local gone, goneName = text:match("^X;([^;]+);([^;]+)$") -- a character dropped a cooldown (/profcd clear)
   if gone then
     if not db.mine[gone] and db.chars[gone] and db.chars[gone][goneName] then
+      -- remember it: a guildie who was offline for the X would otherwise pass the old copy back
+      db.gone[gone .. ";" .. goneName] = math.max(db.chars[gone][goneName], time())
       db.chars[gone][goneName] = nil
       Unqueue(gone .. ";" .. goneName)
       Refresh()
@@ -445,9 +471,26 @@ local function Receive(text, sender)
   end
   local char, name, left = text:match("^D;([^;]+);([^;]+);(%-?%d+)$")
   left = tonumber(left)
-  if not left or db.mine[char] or db.ignore[char] or left < -MAX_AGE or left > MAX_LEFT then return end
+  if not left then return end
+  local key = char .. ";" .. name
+  if db.mine[char] then
+    -- seen in game: Mag Mag's dropped Dedicated Study kept coming back READY from guildies
+    -- who missed the X. The owner says it again, once per session, when the game confirms
+    -- this character doesn't know the talent (never for recipes: another PC may have the newer data).
+    if char == me and not (db.chars[me] and db.chars[me][name]) and not told[key]
+      and Dropped(name, db.ids[name] or TALENTS[name]) then
+      told[key] = true
+      Send("X;" .. char .. ";" .. name)
+    end
+    return
+  end
+  if db.ignore[char] or left < -MAX_AGE or left > MAX_LEFT then return end
   -- time left, not a clock time: each PC's clock can be a little off
   local ready = time() + left
+  -- cleared (X or a hand clear): only a newer use brings it back, not someone's old copy
+  local gone = db.gone[key]
+  if gone and ready <= gone + 60 then Unqueue(key) return end
+  db.gone[key] = nil
   -- versions before 1.18 sent first names only ("Sy"); fold that old copy into the full name
   -- shortcut: if a character really has no surname and shares the first name, its row merges in; key it apart if seen.
   local old = First(char)
@@ -458,7 +501,7 @@ local function Receive(text, sender)
   end
   db.chars[char] = db.chars[char] or {}
   heardN = heardN + 1
-  heard[char .. ";" .. name] = heardN
+  heard[key] = heardN
   local have = db.chars[char][name]
   if not have or ready > have + 60 then
     db.chars[char][name] = ready
@@ -478,26 +521,6 @@ local function Record(name, left)
   local changed = math.abs((db.chars[me][name] or 0) - ready) > 60
   db.chars[me][name] = ready
   if changed then Queue(me, name); Refresh() end
-end
-
--- true / false when the game can say, nil when it can't (then nothing gets cleared)
-local function KnowsSpell(id)
-  local answered
-  for _, fn in ipairs({ IsPlayerSpell, IsSpellKnown, C_SpellBook and C_SpellBook.IsSpellKnown }) do
-    local ok, v = pcall(fn, id)
-    if ok and v then return true end
-    if ok and v ~= nil then answered = false end
-  end
-  return answered
-end
-
--- A talent (Dedicated Study) this character no longer has.
--- shortcut: recipes (Mooncloth, Transmute*) and the Salt Shaker item are never "dropped", because the
--- spell APIs may not see tradeskill recipes and a banked shaker looks missing; dropping a
--- profession still needs "Clear a cooldown".
-local function Dropped(name, id)
-  return id and name ~= "Mooncloth" and name ~= "Salt Shaker" and not name:find("^Transmute")
-    and KnowsSpell(id) == false
 end
 
 -- Read every cooldown this character can report: known spell IDs plus the Salt Shaker
@@ -562,7 +585,7 @@ end
 -- character's cooldowns whose spell it no longer knows is cleared, here and for the guild.
 local function DropUnknown()
   for _, name in ipairs(Sorted(db.chars[me] or {})) do
-    if Dropped(name, db.ids[name]) then
+    if Dropped(name, db.ids[name] or TALENTS[name]) then
       ClearMine(name, true)
       print("|cffd0a0ffProfCD:|r " .. Display(me) .. " no longer has " .. Label(name) .. ", removed it (and told the guild)")
     end
@@ -610,6 +633,8 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     db.chars = db.chars or {}
     db.ids = db.ids or {}
     db.ignore = db.ignore or {}
+    db.gone = db.gone or {}
+    for key, t in pairs(db.gone) do if t < time() - MAX_AGE then db.gone[key] = nil end end -- older copies are refused anyway
     db.ids.Mooncloth = MOONCLOTH
     db.mine = db.mine or {}
     db.linked = db.linked or {}
@@ -698,6 +723,7 @@ local COMMANDS = {
   { "/profcd remove <name>", "take it off again" },
   { "/profcd forget <name>", "delete a character's cooldowns for good" },
   { "/profcd clear <cooldown>", "drop one cooldown this character no longer has, e.g. /profcd clear Dedicated Study" },
+  { "/profcd clear <name> <cooldown>", "drop someone else's stale one here, e.g. /profcd clear Mag Mag Dedicated Study" },
   { "/profcd sync", "ask the guild for cooldowns now (says why if it has to wait)" },
   { "/profcd debug", "print every sync message sent and received" },
   { "/profcd pin", "always-on box on/off (or right-click the minimap button)" },
@@ -836,7 +862,29 @@ SlashCmdList.PROFCD = function(msg)
     end
     Refresh()
   elseif cmd == "clear" and arg ~= "" then
-    -- shortcut: guildies offline when the X goes out keep their copy until MAX_AGE drops it
+    -- "/profcd clear Mag Mag Dedicated Study": someone else's cooldown, here only (their own
+    -- addon may be old or off). Kept off until they use it again; gossip can't bring it back.
+    local low, who, what = arg:lower(), nil, arg
+    for char in pairs(db.chars) do
+      for _, n in ipairs({ Display(char):lower() .. " ", char:lower() .. " " }) do
+        if char ~= me and low:sub(1, #n) == n and (not who or #char > #who) then who, what = char, arg:sub(#n + 1) end
+      end
+    end
+    if who then
+      local hit
+      for name in pairs(db.chars[who]) do
+        if name:lower() == what:lower() or Label(name):lower() == what:lower() then hit = name end
+      end
+      if not hit then print("|cffd0a0ffProfCD:|r " .. Display(who) .. " has no cooldown called " .. what) return end
+      local key = who .. ";" .. hit
+      db.gone[key] = math.max(db.chars[who][hit], time())
+      db.chars[who][hit] = nil
+      Unqueue(key)
+      if db.mine[who] then Send("X;" .. key) end -- this account's own alt: the guild can drop it too
+      Refresh()
+      print("|cffd0a0ffProfCD:|r cleared " .. Label(hit) .. " from " .. Display(who) .. "; it shows again when they next use it")
+      return
+    end
     local cds, hit = db.chars[me] or {}, nil
     for name in pairs(cds) do
       if name:lower() == arg:lower() or Label(name):lower() == arg:lower() then hit = name end
@@ -1018,9 +1066,21 @@ ShowMain = function()
         function(c) Run("remove " .. Display(c)) end, "Nobody added yet")
     end },
     { "Clear a cooldown...", function()
-      NamePage("Clear a cooldown", Sorted(db.chars[me] or {}), function(n) return "Clear " .. Label(n) end,
-        function(n) Run("clear " .. n) end, Display(me) .. " has no cooldowns saved",
-        "For one " .. Display(me) .. " no longer has (e.g. a dropped talent).\nIt comes back next time you use it.")
+      local items = {}
+      for _, n in ipairs(Sorted(db.chars[me] or {})) do items[#items + 1] = { "Clear " .. Label(n), function() Run("clear " .. n) end } end
+      if #items == 0 then items[1] = { Display(me) .. " has no cooldowns saved" } end
+      items[#items + 1] = { header = "Someone else" }
+      items[#items + 1] = { "Another character...", function()
+        local names = {}
+        for _, c in ipairs(Sorted(db.chars)) do if c ~= me and next(db.chars[c]) then names[#names + 1] = c end end
+        NamePage("Clear whose cooldown?", names, Display, function(c)
+          NamePage("Clear a cooldown", Sorted(db.chars[c]), function(n) return "Clear " .. Label(n) end,
+            function(n) Run("clear " .. Display(c) .. " " .. n) end, Display(c) .. " has no cooldowns saved",
+            "Removes it here only. It shows again\nwhen " .. Display(c) .. " next uses it.")
+        end, "No other characters saved")
+      end }
+      ShowPage("Clear a cooldown", items,
+        "For one a character no longer has (e.g. a dropped talent).\nIt comes back next time it is used.", true)
     end },
     { "Forget a character...", function()
       local names = {}
