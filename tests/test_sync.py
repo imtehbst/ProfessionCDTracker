@@ -437,3 +437,63 @@ assert any(m.startswith("D;Gone;") for m in sent), sent
 assert not any(m.startswith("D;Online;") for m in sent), sent
 
 print("1.33 checks: all passed")
+
+# --- 1.34 seen in game: Mag Mag's Dedicated Study READY for days, though Mag no longer has it
+def msgs(c): o = c.eval('outbox'); return [o[i][2] for i in range(1, len(o) + 1)]
+# a guildie offline for the X keeps the old copy and passes it on: the cleared one stays gone
+P1 = client("Pal", 'ProfessionCDTrackerDB = { chars = { Mag = { ["Dedicated Study"] = 900000, Mooncloth = 1100000 } } }')
+P1.globals().fire("CHAT_MSG_ADDON", "ProfCD", "X;Mag;Dedicated Study", "GUILD", "Mag")
+assert P1.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') is None
+P1.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Dedicated Study;-100000", "GUILD", "Late")
+assert P1.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') is None
+# ...and remembered across a relog
+P1b = client("Pal", 'ProfessionCDTrackerDB = { chars = {}, gone = { ["Mag;Dedicated Study"] = 1000000 } }')
+P1b.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Dedicated Study;-100000", "GUILD", "Late")
+assert P1b.eval('ProfessionCDTrackerDB.chars.Mag') is None or P1b.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') is None
+# a real new use (later end time) comes through
+P1.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Dedicated Study;80000", "GUILD", "Mag")
+assert P1.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') == 1080000
+assert P1.eval('ProfessionCDTrackerDB.gone["Mag;Dedicated Study"]') is None
+
+# the owner answers a stale copy with X when the game says the talent is gone, even with no saved ID
+OWN = client("Mag", 'ProfessionCDTrackerDB = { chars = {}, mine = { Mag = true } }; function IsPlayerSpell(id) return false end')
+OWN.execute('runTimers(); pump(); outbox = {}')
+OWN.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Dedicated Study;-100000", "GUILD", "Pal")
+OWN.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Dedicated Study;-100000", "GUILD", "Bnt")
+assert msgs(OWN) == ["X;Mag;Dedicated Study"], msgs(OWN)  # once, not per copy
+# recipes are never contradicted (another PC may know a newer cast), nor talents the game can't vouch for
+OWN.execute('outbox = {}')
+OWN.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Mooncloth;5000", "GUILD", "Pal")
+assert msgs(OWN) == [], msgs(OWN)
+OWN2 = client("Mag", 'ProfessionCDTrackerDB = { chars = {}, mine = { Mag = true } }')
+OWN2.execute('runTimers(); pump(); outbox = {}')
+OWN2.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Dedicated Study;-100000", "GUILD", "Pal")
+assert msgs(OWN2) == [], msgs(OWN2)
+# with no saved ID, the auto-clear still finds the dropped talent by its known ID
+OWN3 = client("Mag", 'ProfessionCDTrackerDB = { chars = { Mag = { ["Dedicated Study"] = 900000 } }, mine = { Mag = true } }; function IsPlayerSpell(id) return false end')
+OWN3.execute('runTimers()')
+assert OWN3.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') is None
+assert "X;Mag;Dedicated Study" in msgs(OWN3), msgs(OWN3)
+
+# clearing someone else's stale cooldown by hand: here only, gossip can't bring it back
+V = client("Styles", 'ProfessionCDTrackerDB = { chars = { ["Mag-Mag"] = { ["Dedicated Study"] = 900000, Mooncloth = 1100000 }, ["Mag-One"] = { Mooncloth = 1000000 } } }')
+V.execute('runTimers(); pump(); outbox = {}; printed = {}; SlashCmdList.PROFCD("clear mag mag dedicated study")')
+assert V.eval('ProfessionCDTrackerDB.chars["Mag-Mag"]["Dedicated Study"]') is None
+assert V.eval('ProfessionCDTrackerDB.chars["Mag-Mag"].Mooncloth') == 1100000
+assert "cleared Dedicated Study from Mag Mag" in V.eval('printed[1]'), V.eval('printed[1]')
+assert msgs(V) == []  # not the owner: nothing sent
+V.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag-Mag;Dedicated Study;-100000", "GUILD", "Late")
+assert V.eval('ProfessionCDTrackerDB.chars["Mag-Mag"]["Dedicated Study"]') is None
+V.execute('printed = {}; SlashCmdList.PROFCD("clear Mag-One Arcanite")')
+assert "Mag One has no cooldown called Arcanite" in V.eval('printed[1]'), V.eval('printed[1]')
+# the menu reaches it too: Clear a cooldown... > Another character... > Mag Mag > Clear Mooncloth
+V.execute('''
+frames.ProfessionCDTrackerMenu.IsShown = function() return false end
+function labels() local t = {}; for i = 1, 30 do local b = frames["ProfessionCDTrackerMenuButton" .. i]; if b and b.text and b.shown ~= false then t[#t + 1] = b.text end end; return table.concat(t, " | ") end
+function press(label) for i = 1, 30 do local b = frames["ProfessionCDTrackerMenuButton" .. i]; if b and b.text == label and b.shown ~= false then b._OnClick(b); return true end end; error("no button " .. label .. " in " .. labels()) end
+frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "LeftButton")
+press("Clear a cooldown..."); press("Another character..."); press("Mag Mag"); press("Clear Mooncloth")
+''')
+assert V.eval('ProfessionCDTrackerDB.chars["Mag-Mag"].Mooncloth') is None
+
+print("1.34 checks: all passed")

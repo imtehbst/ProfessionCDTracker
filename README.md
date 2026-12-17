@@ -42,6 +42,8 @@ Run it after you quit WoW, or let Windows run it every few minutes (it does noth
 - `/profcd forget <name>` removes a character. Gossip from guildies won't bring it back.
 - A dropped talent (e.g. Dedicated Study) removes itself: when your spells change, and at login, any cooldown whose spell your character no longer knows is dropped here and for the guild. Recipes (Mooncloth, transmutes) and the Salt Shaker are not checked.
 - `/profcd clear <cooldown>` drops one cooldown by hand and tells the guild to drop it too.
+- `/profcd clear <name> <cooldown>` (or **Clear a cooldown... > Another character...** in the menu) drops someone else's stale cooldown on your screen only, e.g. `/profcd clear Mag Mag Dedicated Study`, for a guildie whose addon is old or off. It comes back when they next use it.
+- A cleared cooldown stays cleared: a guildie who was offline when it was dropped can't pass the old copy back, and if one tries while the owner is online, the owner's addon says again that it's gone.
 - `/profcd reset` puts the window and the minimap button back where they started.
 - `/profcd help` lists the commands.
 - `/profcd options` (or Esc > Options > AddOns > Profession CD Tracker) opens the options page: always-on box and minimap button switches, plus the full command list.
