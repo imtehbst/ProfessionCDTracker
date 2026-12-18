@@ -57,3 +57,7 @@ Download the ZIP, then copy `ProfessionCDTracker.lua`, `ProfessionCDTracker.toc`
 ## Self-check
 
 `python tests/test_sync.py` (needs `pip install lupa`) loads the addon in fake WoW clients and checks recording, guild sync, hello replies and forget. `python tests/test_merge.py` checks the account merge on a fake WTF folder.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
