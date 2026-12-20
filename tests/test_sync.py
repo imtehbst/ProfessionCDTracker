@@ -513,4 +513,10 @@ C.execute('ProfessionCDTrackerDB.debug = true')
 C.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Other2;Mooncloth;5000", "GUILD", "Other2")
 assert C.eval('#printed') == 1
 
+# a guild message with WoW escape codes ("|c", "|T", "|H") is ignored, so it can't put them in the list
+C.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;|cffff0000Evil|r;Mooncloth;5000", "GUILD", "Evil")
+C.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Evil2;|TInterface\\Icons\\x:0|t;5000", "GUILD", "Evil2")
+assert C.eval('ProfessionCDTrackerDB.chars["|cffff0000Evil|r"]') is None
+assert C.eval('ProfessionCDTrackerDB.chars.Evil2') is None
+
 print("1.35 checks: all passed")

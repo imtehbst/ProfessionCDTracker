@@ -137,7 +137,8 @@ def run(wtf, check_wow=True, log=print):
         if new == db:
             continue
         text = "\n" + VAR + " = " + dump(new) + "\n"
-        assert parse(text) == new  # never write something we can't read back
+        if parse(text) != new:  # never write something we can't read back (an if, not assert: python -O skips asserts)
+            raise ValueError("merged data for %s didn't read back the same; nothing written" % f)
         bak = f + ".bak"
         if os.path.exists(bak):
             os.remove(bak)
