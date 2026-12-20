@@ -450,6 +450,8 @@ end
 local function Receive(text, sender)
   if Debugging() then Debug("got " .. text .. " from " .. tostring(sender)) end
   if sender == me then return end
+  -- names and cooldowns never hold "|": a message that does would put colour codes or links in our list
+  if text:find("|", 1, true) then return end
   if text == "H" then
     -- answer a hello after a random pause so a whole guild doesn't reply at once.
     -- Own characters first; other people's only later, so anyone online has sent their own
