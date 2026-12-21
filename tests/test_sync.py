@@ -520,3 +520,39 @@ assert C.eval('ProfessionCDTrackerDB.chars["|cffff0000Evil|r"]') is None
 assert C.eval('ProfessionCDTrackerDB.chars.Evil2') is None
 
 print("1.35 checks: all passed")
+
+# --- 1.36 checks: bad or foreign guild messages are dropped, edge values are kept
+W = client("Watcher")
+def guild(text, sender="Zed-WildGrowth", prefix="ProfCD", chan="GUILD"):
+    W.globals().fire("CHAT_MSG_ADDON", prefix, text, chan, sender)
+# not a number, empty, or too big a time left (over 7 days) are ignored
+guild("D;Bad1;Mooncloth;abc")
+guild("D;Bad2;Mooncloth;")
+guild("D;Bad3;Mooncloth;%d" % (8 * 86400))
+# too long READY (over MAX_AGE, 30 days) is ignored too
+guild("D;Bad4;Mooncloth;-%d" % (30 * 86400 + 1))
+# a truncated X or a message with extra fields is ignored and does not error
+guild("X;OnlyName")
+guild("D;Bad5;Mooncloth;5;extra")
+assert W.eval('ProfessionCDTrackerDB.chars.Bad1') is None
+assert W.eval('ProfessionCDTrackerDB.chars.Bad2') is None
+assert W.eval('ProfessionCDTrackerDB.chars.Bad3') is None
+assert W.eval('ProfessionCDTrackerDB.chars.Bad4') is None
+assert W.eval('ProfessionCDTrackerDB.chars.Bad5') is None
+# another addon's prefix, a whisper, or a message from ourselves is not taken
+guild("D;Other1;Mooncloth;5000", prefix="SomeOtherAddon")
+guild("D;Other2;Mooncloth;5000", chan="WHISPER")
+guild("D;Other3;Mooncloth;5000", sender="Watcher")
+assert W.eval('ProfessionCDTrackerDB.chars.Other1') is None
+assert W.eval('ProfessionCDTrackerDB.chars.Other2') is None
+assert W.eval('ProfessionCDTrackerDB.chars.Other3') is None
+# the exact limits are kept: 7 days left, and READY for 30 days minus a second
+guild("D;Edge1;Mooncloth;%d" % (7 * 86400))
+guild("D;Edge2;Mooncloth;-%d" % (30 * 86400 - 1))
+assert W.eval('ProfessionCDTrackerDB.chars.Edge1.Mooncloth') == 1000000 + 7 * 86400
+assert W.eval('ProfessionCDTrackerDB.chars.Edge2.Mooncloth') == 1000000 - (30 * 86400 - 1)
+# a time left of zero (ready right now) is kept
+guild("D;Edge3;Mooncloth;0")
+assert W.eval('ProfessionCDTrackerDB.chars.Edge3.Mooncloth') == 1000000
+
+print("1.36 checks: all passed")
