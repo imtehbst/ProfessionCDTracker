@@ -572,3 +572,73 @@ L.execute('runTimers(); InCombatLockdown = function() return false end; fire("PL
 assert L.execute(hellos) == 0
 
 print("login hello checks: all passed")
+
+# --- after tools/merge_accounts.py both accounts' characters are "mine" on both: guild news about
+# the ones not being played still gets in (it was ignored, so an old READY stayed)
+DS = "Dedicated Study"
+def merged(extra="", me="Hunter"):
+    c = client(me, 'ProfessionCDTrackerDB = { chars = { Hunter = { Mooncloth = 1200000 }, ["Sy-Second"] = '
+        '{ Mooncloth = 900000, ["Dedicated Study"] = 1050000 } }, mine = { Hunter = true, ["Sy-Second"] = true } }; ' + extra)
+    c.execute(POPTEXT + '; runTimers(); pump(); outbox = {}')
+    return c
+def say(c, text, sender): c.globals().fire("CHAT_MSG_ADDON", "ProfCD", text, "GUILD", sender)
+def cd(c, name, char="Sy-Second"): return c.eval('ProfessionCDTrackerDB.chars["%s"]["%s"]' % (char, name))
+
+T = merged()
+assert T.eval('sounds') == 1  # the old READY popped at login
+say(T, "D;Sy-Second;Mooncloth;5000", "Sy-Second")  # used on the other account
+assert cd(T, "Mooncloth") == 1005000
+T.execute('pump()')
+assert msgs(T) == [], msgs(T)  # taking it in sends nothing: no echo
+tick(T); assert T.eval('sounds') == 1  # not ready yet
+T.execute('NOW = NOW + 5001'); tick(T); tick(T)
+assert T.eval('sounds') == 2 and "Sy Second: Mooncloth" in T.eval('poptext()')  # ready again: pops once
+# a guildie passing it on works as well (the other account may be offline by now)
+T = merged(); say(T, "D;Sy-Second;Mooncloth;5000", "Pal"); assert cd(T, "Mooncloth") == 1005000
+
+# older, equal or clock-shifted copies change nothing, and don't pop READY again
+T = merged()
+for left in (-200000, -100000, -100000 + 1800): say(T, "D;Sy-Second;Mooncloth;%d" % left, "Pal")
+for left in (-5, 100, 49000, 50000, 50000 + 1800): say(T, "D;Sy-Second;Dedicated Study;%d" % left, "Pal")
+tick(T)
+assert cd(T, "Mooncloth") == 900000 and cd(T, DS) == 1050000 and T.eval('sounds') == 1
+# nor does an older copy stop our newer one going out
+T.execute('for _, t in ipairs(tickers) do if t.s == 600 then t.fn() end end')
+say(T, "D;Sy-Second;Dedicated Study;100", "Pal")
+T.execute('pump()')
+assert "D;Sy-Second;Dedicated Study;50000" in msgs(T), msgs(T)
+# limits still hold: over 7 days left is bad data
+say(T, "D;Sy-Second;Mooncloth;%d" % (8 * 86400), "Sy-Second"); assert cd(T, "Mooncloth") == 900000
+# the character being played is read from the game only, whoever says otherwise
+for who in ("Pal", "Sy-Second"):
+    say(T, "D;Hunter;Mooncloth;400000", who); say(T, "X;Hunter;Mooncloth", who)
+assert cd(T, "Mooncloth", "Hunter") == 1200000
+
+# a drop is believed from our own characters only, touches that one cooldown, and stays dropped
+T = merged()
+for who in ("Pal", "Sy-Other", "Sy", "Sy-Second-Fake", ""): say(T, "X;Sy-Second;Dedicated Study", who)
+T.globals().fire("CHAT_MSG_ADDON", "ProfCD", "X;Sy-Second;Dedicated Study", "GUILD")  # no sender at all
+assert cd(T, DS) == 1050000
+say(T, "X;Sy-Second;Dedicated Study", "Sy-Second-WildGrowth")
+assert cd(T, DS) is None and cd(T, "Mooncloth") == 900000 and cd(T, "Mooncloth", "Hunter") == 1200000
+say(T, "D;Sy-Second;Dedicated Study;50000", "Pal"); assert cd(T, DS) is None  # old copy passed back
+say(T, "D;Sy-Second;Dedicated Study;80000", "Sy-Second"); assert cd(T, DS) == 1080000  # used again
+
+# one account: clear a cooldown, relog to an alt, and a guildie who missed the X passes it back
+O = client("Sy", 'UnitName = function() return "Sy", "Second" end; ProfessionCDTrackerDB = { chars = { ["Sy-Second"] = { ["Dedicated Study"] = 1050000 } }, mine = { ["Sy-Second"] = true } }')
+O.execute('SlashCmdList.PROFCD("clear dedicated study")')
+gone = O.eval('ProfessionCDTrackerDB.gone["Sy-Second;Dedicated Study"]')
+assert gone == 1050000
+O2 = client("Alt", 'ProfessionCDTrackerDB = { chars = { ["Sy-Second"] = {} }, mine = { ["Sy-Second"] = true }, gone = { ["Sy-Second;Dedicated Study"] = %d } }' % gone)
+for left in (50000, 50000 + 1800): say(O2, "D;Sy-Second;Dedicated Study;%d" % left, "Pal"); assert cd(O2, DS) is None
+# cleared by an older version (nothing remembered): an old READY copy still doesn't come back
+say(O2, "D;Sy-Second;Mooncloth;-100000", "Pal"); assert cd(O2, "Mooncloth") is None
+# casting it again on the character itself forgets the clear
+O.execute('CD[999] = { CLOCK, 23 * 3600 }; fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 999); runTimers()')
+assert cd(O, DS) == 1000000 + 23 * 3600 and O.eval('ProfessionCDTrackerDB.gone["Sy-Second;Dedicated Study"]') is None
+# another player's first-name row is not folded into our own character
+F = merged('ProfessionCDTrackerDB.chars.Sy = { ["Salt Shaker"] = 1100000 }')
+say(F, "D;Sy-Second;Mooncloth;5000", "Pal")
+assert cd(F, "Salt Shaker") is None and cd(F, "Salt Shaker", "Sy") == 1100000
+
+print("two-account checks: all passed")
