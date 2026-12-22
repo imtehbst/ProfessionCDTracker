@@ -23,7 +23,7 @@ Everyone in your guild with the addon shares what they know over hidden addon me
 
 ## Two WoW accounts on one PC
 
-WoW keeps addon data per account, so your characters on one account can't see the other account's cooldowns (guild sync covers this only while both are online). `tools/merge_accounts.py` copies the cooldowns between every account on the PC, keeping the newest end time, and leaves each account's window/button settings alone. It never writes while `Wow.exe` is running, because WoW rewrites these files when you log out; the other account sees the change the next time WoW starts.
+WoW keeps addon data per account, so your characters on one account can't see the other account's cooldowns (guild sync covers this only while both are online). `tools/merge_accounts.py` copies the cooldowns between every account on the PC, keeping the newest end time, and leaves each account's window/button settings alone. It never writes while `Wow.exe` is running, because WoW rewrites these files when you log out; the other account sees the change the next time WoW starts. After that, guild sync keeps your other account's characters up to date too: a newer use replaces an old READY. The character you're playing is only ever read from the game.
 
 ```
 pythonw tools/merge_accounts.py "D:\World of Warcraft\_forever_\WTF"

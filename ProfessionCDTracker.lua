@@ -447,6 +447,17 @@ local function Unqueue(key)
   for i, k in ipairs(queue) do if k == key then table.remove(queue, i) break end end
 end
 
+-- Sent by one of this account's characters (after tools/merge_accounts.py: any of your accounts')?
+-- The game fills in the sender, so a guildie can't pretend. Some clients add "-Realm" to it.
+local function Bare(sender)
+  if type(sender) ~= "string" then return nil end
+  local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+  local tail = "-" .. (realm or "")
+  if #tail > 1 and sender:sub(-#tail) == tail then sender = sender:sub(1, -#tail - 1) end
+  return sender
+end
+local function FromMine(sender) return db.mine[Bare(sender) or ""] == true end
+
 local function Receive(text, sender)
   if Debugging() then Debug("got " .. text .. " from " .. tostring(sender)) end
   if sender == me then return end
@@ -464,7 +475,9 @@ local function Receive(text, sender)
   end
   local gone, goneName = text:match("^X;([^;]+);([^;]+)$") -- a character dropped a cooldown (/profcd clear)
   if gone then
-    if not db.mine[gone] and db.chars[gone] and db.chars[gone][goneName] then
+    -- ours: never the character being played, and the others only when one of ours says so
+    if db.mine[gone] and (gone == me or not FromMine(sender)) then return end
+    if db.chars[gone] and db.chars[gone][goneName] then
       -- remember it: a guildie who was offline for the X would otherwise pass the old copy back
       db.gone[gone .. ";" .. goneName] = math.max(db.chars[gone][goneName], time())
       db.chars[gone][goneName] = nil
@@ -477,11 +490,12 @@ local function Receive(text, sender)
   left = tonumber(left)
   if not left then return end
   local key = char .. ";" .. name
-  if db.mine[char] then
+  local mine = db.mine[char]
+  if mine and char == me then
     -- seen in game: Mag Mag's dropped Dedicated Study kept coming back READY from guildies
     -- who missed the X. The owner says it again, once per session, when the game confirms
     -- this character doesn't know the talent (never for recipes: another PC may have the newer data).
-    if char == me and not (db.chars[me] and db.chars[me][name]) and not told[key]
+    if not (db.chars[me] and db.chars[me][name]) and not told[key]
       and Dropped(name, db.ids[name] or TALENTS[name]) then
       told[key] = true
       Send("X;" .. char .. ";" .. name)
@@ -491,14 +505,20 @@ local function Receive(text, sender)
   if db.ignore[char] or left < -MAX_AGE or left > MAX_LEFT then return end
   -- time left, not a clock time: each PC's clock can be a little off
   local ready = time() + left
+  -- Our other characters may be played on another account, so a new use is news. That ends
+  -- hours after the last one; a smaller step is a guildie's clock being off.
+  local slack = mine and 3600 or 60
   -- cleared (X or a hand clear): only a newer use brings it back, not someone's old copy
   local gone = db.gone[key]
-  if gone and ready <= gone + 60 then Unqueue(key) return end
+  if gone and ready <= gone + slack and not (mine and Bare(sender) == char) then Unqueue(key) return end
+  -- ours, READY and nothing saved here: most likely an old copy of something we cleared
+  local have = db.chars[char] and db.chars[char][name]
+  if mine and not have and left <= 0 then return end
   db.gone[key] = nil
   -- versions before 1.18 sent first names only ("Sy"); fold that old copy into the full name
   -- shortcut: if a character really has no surname and shares the first name, its row merges in; key it apart if seen.
   local old = First(char)
-  if old ~= char and db.chars[old] and not db.mine[old] then
+  if not mine and old ~= char and db.chars[old] and not db.mine[old] then
     db.chars[char] = db.chars[char] or {}
     for name, t in pairs(db.chars[old]) do db.chars[char][name] = math.max(db.chars[char][name] or 0, t) end
     db.chars[old] = nil
@@ -506,8 +526,8 @@ local function Receive(text, sender)
   db.chars[char] = db.chars[char] or {}
   heardN = heardN + 1
   heard[key] = heardN
-  local have = db.chars[char][name]
-  if not have or ready > have + 60 then
+  have = db.chars[char][name] -- again: the fold above may have filled it
+  if not have or ready > have + slack then
     db.chars[char][name] = ready
     Unqueue(char .. ";" .. name) -- ours was older; theirs is now the news
     Refresh()
@@ -522,6 +542,7 @@ local function Record(name, left)
   db.mine[me] = true
   db.ignore[me] = nil
   local ready = time() + math.floor(left)
+  db.gone[me .. ";" .. name] = nil -- in use again after a clear
   local changed = math.abs((db.chars[me][name] or 0) - ready) > 60
   db.chars[me][name] = ready
   if changed then Queue(me, name); Refresh() end
@@ -581,6 +602,8 @@ end
 local function ClearMine(name, keepId)
   local cds = db.chars[me]
   if not (cds and cds[name]) then return end
+  -- remember it: while another of our characters is played, a guildie could pass the old copy back
+  db.gone[me .. ";" .. name] = math.max(cds[name], time())
   cds[name] = nil
   if not keepId then db.ids[name] = nil end
   Unqueue(me .. ";" .. name)
