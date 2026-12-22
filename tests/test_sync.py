@@ -556,3 +556,19 @@ guild("D;Edge3;Mooncloth;0")
 assert W.eval('ProfessionCDTrackerDB.chars.Edge3.Mooncloth') == 1000000
 
 print("1.36 checks: all passed")
+
+# --- login hello in combat: held back, then sent once when the fight ends
+L = client("Fighter", 'InCombatLockdown = function() return true end')
+hellos = 'local n = 0; for _, m in ipairs(outbox) do if m[2] == "H" then n = n + 1 end end; return n'
+L.execute('runTimers()')
+assert L.execute(hellos) == 0
+L.execute('InCombatLockdown = function() return false end; fire("PLAYER_REGEN_ENABLED")')
+assert L.execute(hellos) == 1
+L.execute('fire("PLAYER_REGEN_ENABLED")')  # later fights don't say it again
+assert L.execute(hellos) == 1
+# not in a guild: nothing is sent after the fight
+L = client("Loner", 'InCombatLockdown = function() return true end; IsInGuild = function() return false end')
+L.execute('runTimers(); InCombatLockdown = function() return false end; fire("PLAYER_REGEN_ENABLED")')
+assert L.execute(hellos) == 0
+
+print("login hello checks: all passed")

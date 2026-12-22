@@ -617,6 +617,7 @@ f:RegisterEvent("PLAYER_REGEN_ENABLED")
 -- cooldown many times a second. Nothing tracked can be used in combat: wait until it ends,
 -- and out of combat read at most once every 2 seconds however many events come in.
 local checkPending, checkAfterCombat
+local helloAfterCombat -- the login hello came up in combat: say it when the fight ends
 local function CheckSoon()
   if InCombatLockdown() then checkAfterCombat = true return end
   if checkPending then return end
@@ -691,7 +692,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     C_Timer.NewTicker(600, function() QueueAll("mine") end)
     C_Timer.After(10, function() -- guild roster is ready by then
       QueueAll("mine")
-      if not Blocked() then Send("H") end
+      if not Blocked() then Send("H") elseif InCombatLockdown() then helloAfterCombat = true end
     end)
     local ready = {} -- login message: My characters only
     for _, char in ipairs(Sorted(db.chars)) do
@@ -718,6 +719,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     end
   elseif event == "PLAYER_REGEN_ENABLED" then
     if checkAfterCombat and db then checkAfterCombat = nil; CheckSoon() end
+    if helloAfterCombat and not Blocked() then helloAfterCombat = nil; Send("H") end
   elseif db then
     CheckSoon()
   end
@@ -783,7 +785,7 @@ local function CheckBox(label, desc, y, get, set)
 end
 Section("Display", -82)
 local checks = {
-  CheckBox("Always-on box on screen", "A see-through list of My characters' cooldowns. Shift-drag to move it.",
+  CheckBox("Always-on box on screen", "A see-through list of My characters' cooldowns. Drag to move it.",
     -108, function() return db.pinned end, SetPinned),
   CheckBox("Minimap button", "Left-click for the menu, right-click toggles the box.",
     -152, function() return not db.hideButton end,
