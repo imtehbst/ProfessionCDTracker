@@ -623,6 +623,10 @@ say(T, "X;Sy-Second;Dedicated Study", "Sy-Second-WildGrowth")
 assert cd(T, DS) is None and cd(T, "Mooncloth") == 900000 and cd(T, "Mooncloth", "Hunter") == 1200000
 say(T, "D;Sy-Second;Dedicated Study;50000", "Pal"); assert cd(T, DS) is None  # old copy passed back
 say(T, "D;Sy-Second;Dedicated Study;80000", "Sy-Second"); assert cd(T, DS) == 1080000  # used again
+# relearned with the same time left: the character itself says so, and is believed; a guildie saying it is not
+say(T, "X;Sy-Second;Dedicated Study", "Sy-Second-WildGrowth")
+say(T, "D;Sy-Second;Dedicated Study;80000", "Pal"); assert cd(T, DS) is None
+say(T, "D;Sy-Second;Dedicated Study;80000", "Sy-Second-WildGrowth"); assert cd(T, DS) == 1080000
 
 # one account: clear a cooldown, relog to an alt, and a guildie who missed the X passes it back
 O = client("Sy", 'UnitName = function() return "Sy", "Second" end; ProfessionCDTrackerDB = { chars = { ["Sy-Second"] = { ["Dedicated Study"] = 1050000 } }, mine = { ["Sy-Second"] = true } }')

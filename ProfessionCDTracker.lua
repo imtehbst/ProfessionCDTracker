@@ -449,13 +449,14 @@ end
 
 -- Sent by one of this account's characters (after tools/merge_accounts.py: any of your accounts')?
 -- The game fills in the sender, so a guildie can't pretend. Some clients add "-Realm" to it.
-local function FromMine(sender)
-  if type(sender) ~= "string" then return false end
+local function Bare(sender)
+  if type(sender) ~= "string" then return nil end
   local realm = GetNormalizedRealmName and GetNormalizedRealmName()
   local tail = "-" .. (realm or "")
   if #tail > 1 and sender:sub(-#tail) == tail then sender = sender:sub(1, -#tail - 1) end
-  return db.mine[sender] == true
+  return sender
 end
+local function FromMine(sender) return db.mine[Bare(sender) or ""] == true end
 
 local function Receive(text, sender)
   if Debugging() then Debug("got " .. text .. " from " .. tostring(sender)) end
@@ -509,7 +510,7 @@ local function Receive(text, sender)
   local slack = mine and 3600 or 60
   -- cleared (X or a hand clear): only a newer use brings it back, not someone's old copy
   local gone = db.gone[key]
-  if gone and ready <= gone + slack then Unqueue(key) return end
+  if gone and ready <= gone + slack and not (mine and Bare(sender) == char) then Unqueue(key) return end
   -- ours, READY and nothing saved here: most likely an old copy of something we cleared
   local have = db.chars[char] and db.chars[char][name]
   if mine and not have and left <= 0 then return end
