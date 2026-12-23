@@ -97,7 +97,7 @@ def wow_running():
 
 def merge(dbs):
     """dbs: list of saved tables (one per account). Returns the merged shared parts."""
-    chars, mine, ignore, ids = {}, set(), set(), {}
+    chars, mine, ignore, ids, gone = {}, set(), set(), {}, {}
     for db in dbs:
         for char, cds in (db.get("chars") or {}).items():
             into = chars.setdefault(char, {})
@@ -106,11 +106,25 @@ def merge(dbs):
         mine |= {c for c, on in (db.get("mine") or {}).items() if on}
         ignore |= {c for c, on in (db.get("ignore") or {}).items() if on}
         ids.update(db.get("ids") or {})
+        for key, t in (db.get("gone") or {}).items():
+            gone[key] = max(gone.get(key, 0), t)
+    # Cleared on one account: the other's old copy must not bring it back, only a newer use
+    # (an hour or more later, the same slack the addon uses for your own characters).
+    # shortcut: a cooldown cleared by hand while it still ran goes too; that character's next login reads it again.
+    for key, t in list(gone.items()):
+        char, _, name = key.partition(";")
+        ready = chars.get(char, {}).get(name)
+        if ready is None:
+            continue
+        if ready > t + 3600:
+            del gone[key]
+        else:
+            del chars[char][name]
     # shortcut: a character you forget on one account comes back if it's yours on another; forget it on both.
     ignore -= mine
     for c in ignore:
         chars.pop(c, None)
-    return {"chars": chars, "mine": {c: True for c in mine}, "ignore": {c: True for c in ignore}, "ids": ids}
+    return {"chars": chars, "mine": {c: True for c in mine}, "ignore": {c: True for c in ignore}, "ids": ids, "gone": gone}
 
 
 def run(wtf, check_wow=True, log=print):

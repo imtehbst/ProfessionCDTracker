@@ -438,7 +438,8 @@ Pump = function()
   queued[key] = nil
   local char, name = key:match("^(.-);(.+)$")
   local ready = db.chars[char] and db.chars[char][name]
-  if ready and not Send("D;" .. char .. ";" .. name .. ";" .. (ready - time())) then Queue(char, name) end -- refused: retry later
+  local msg = ready and "D;" .. key .. ";" .. (ready - time()) or char == me and db.gone[key] and "X;" .. key
+  if msg and not Send(msg) then Queue(char, name) end -- refused: retry later
 end
 
 local function Unqueue(key)
@@ -548,55 +549,6 @@ local function Record(name, left)
   if changed then Queue(me, name); Refresh() end
 end
 
--- Read every cooldown this character can report: known spell IDs plus the Salt Shaker
-local function Check()
-  for name, id in pairs(db.ids) do
-    -- a dropped talent's old cooldown keeps running in the game; reading it would undo DropUnknown
-    local left = not Dropped(name, id) and SpellLeft(id)
-    if left and left > 0 then Record(name, left) end
-  end
-  local left = ItemLeft(SALT_SHAKER)
-  if left and left > 0 then Record("Salt Shaker", left) end
-  -- Transmutes this character never cast with the addon watching. They can share one cooldown,
-  -- so several may report the same end time: keep one (Arcanite first, else the first by name)
-  -- and skip it entirely if a transmute with that end time is already saved for this character.
-  local found = {}
-  for id, fallback in pairs(TRANSMUTES) do
-    local tleft = SpellLeft(id)
-    if tleft and tleft > 0 then
-      local ok, name = pcall(SpellName, id)
-      name = (ok and type(name) == "string" and name:find("^Transmute")) and name or fallback
-      found[#found + 1] = { name = name, left = tleft, arcanite = id == 17187 }
-    end
-  end
-  table.sort(found, function(a, b)
-    if a.arcanite ~= b.arcanite then return a.arcanite end
-    return a.name < b.name
-  end)
-  local now, mine = time(), db.chars[me] or {}
-  local done = {}
-  for _, t in ipairs(found) do
-    local ready = now + math.floor(t.left)
-    local dup = false
-    for name, r in pairs(mine) do
-      if name:find("^Transmute") and math.abs(r - ready) <= 60 then dup = true end
-    end
-    for _, r in ipairs(done) do if math.abs(r - ready) <= 60 then dup = true end end
-    if not dup then
-      Record(t.name, t.left)
-      mine = db.chars[me]
-      done[#done + 1] = ready
-    end
-  end
-end
-
--- one shared function (not a new one per cast) for the pcall in the cast handler
-local function TransmuteFor(id) return TRANSMUTES[id] end
-
-local function Tracked(name)
-  return name and not NO_CD[name] and (name == "Mooncloth" or name == "Dedicated Study" or name:find("^Transmute") ~= nil)
-end
-
 -- Drop one of this character's cooldowns here and tell the guild (X message).
 -- keepId: leave db.ids alone so another character on this account who still has it keeps reading it.
 local function ClearMine(name, keepId)
@@ -607,8 +559,85 @@ local function ClearMine(name, keepId)
   cds[name] = nil
   if not keepId then db.ids[name] = nil end
   Unqueue(me .. ";" .. name)
-  Send("X;" .. me .. ";" .. name)
+  if Blocked() or not Send("X;" .. me .. ";" .. name) then Queue(me, name) end -- Pump repeats the X
   Refresh()
+end
+
+-- Several transmutes can share one cooldown, and the game then reports the very same time left for
+-- each of them: keep one line, or casting Arcanite one time and Legionite the next shows both.
+-- The line kept is one already saved with this end time (what was cast), else any saved one, else
+-- Arcanite, else the first by name. The others' old lines go, here and for the guild, as they
+-- would turn READY while the shared cooldown is still running.
+local lastTransmute -- the one last cast this session: its line wins
+local function CheckTransmutes()
+  local found, seen = {}, {}
+  local function Add(name, id)
+    local left = SpellLeft(id)
+    if not (left and left > 0) then return end
+    if not name then
+      local ok, known = pcall(SpellName, id)
+      name = (ok and type(known) == "string" and known:find("^Transmute")) and known or TRANSMUTES[id]
+    end
+    if seen[name] then return end
+    seen[name] = true
+    found[#found + 1] = { name = name, left = left, arcanite = id == 17187 }
+  end
+  for name, id in pairs(db.ids) do if name:find("^Transmute") then Add(name, id) end end
+  for id in pairs(TRANSMUTES) do Add(nil, id) end -- also the ones never cast with the addon watching
+  table.sort(found, function(a, b)
+    if a.arcanite ~= b.arcanite then return a.arcanite end
+    return a.name < b.name
+  end)
+  local now, done = time(), {}
+  for i, t in ipairs(found) do
+    if not done[i] then
+      local mine = db.chars[me] or {}
+      local ready = now + math.floor(t.left)
+      local group, keep, kept = {}, nil, 0
+      for j = i, #found do
+        local o = found[j]
+        if not done[j] and math.abs(o.left - t.left) < 1 then
+          done[j] = true
+          group[#group + 1] = o
+          local have = mine[o.name]
+          local rank = o.name == lastTransmute and 4 or have and (math.abs(have - ready) <= 60 and 3 or 2) or 1
+          if rank > kept then keep, kept = o, rank end
+        end
+      end
+      -- none of these is saved, but another transmute with this end time is: that one covers it
+      local covered = false
+      if kept == 1 then
+        for name, r in pairs(mine) do
+          if name:find("^Transmute") and math.abs(r - ready) <= 60 then covered = true end
+        end
+      end
+      if not covered then
+        Record(keep.name, keep.left)
+        for _, o in ipairs(group) do
+          if o ~= keep then ClearMine(o.name, true) end -- does nothing if it has no line
+        end
+      end
+    end
+  end
+end
+
+-- Read every cooldown this character can report: known spell IDs plus the Salt Shaker
+local function Check()
+  for name, id in pairs(db.ids) do
+    -- a dropped talent's old cooldown keeps running in the game; reading it would undo DropUnknown
+    local left = not name:find("^Transmute") and not Dropped(name, id) and SpellLeft(id)
+    if left and left > 0 then Record(name, left) end
+  end
+  local left = ItemLeft(SALT_SHAKER)
+  if left and left > 0 then Record("Salt Shaker", left) end
+  CheckTransmutes()
+end
+
+-- one shared function (not a new one per cast) for the pcall in the cast handler
+local function TransmuteFor(id) return TRANSMUTES[id] end
+
+local function Tracked(name)
+  return name and not NO_CD[name] and (name == "Mooncloth" or name == "Dedicated Study" or name:find("^Transmute") ~= nil)
 end
 
 -- A dropped talent (Dedicated Study) kept showing READY. After spells change, any of this
@@ -735,6 +764,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
       ok, name = okId and tname ~= nil, tname
     end
     if ok and type(name) == "string" and Tracked(name) then
+      if name:find("^Transmute") then lastTransmute = name end
       db.ids[name] = spellID -- remembered so later logins can read its cooldown
       C_Timer.After(0.5, function() -- the cooldown starts just after the cast event
         Record(name, SpellLeft(spellID) or DEFAULT_CD[name] or 86400)
