@@ -427,7 +427,7 @@ local function Blocked()
 end
 
 -- One message a second keeps us under the game's addon-message rate limit.
--- Forever may block addon messages in combat or instances, so wait until out.
+-- Forever may block addon messages in combat, so wait until it ends.
 Pump = function()
   if #queue == 0 then
     if pumper then pumper:Cancel(); pumper = nil end
