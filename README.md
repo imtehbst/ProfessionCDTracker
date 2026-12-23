@@ -38,7 +38,7 @@ Run it after you quit WoW, or let Windows run it every few minutes (it does noth
 - Drag the minimap button to move it around the minimap. `/profcd minimap` hides or shows it.
 - **Always-on box:** right-click the minimap button (or `/profcd pin`) to keep **My characters** on screen as plain text (no box). Do it again to turn it off. It stays on or off across logins; drag it to move it.
 - `/profcd add <name>` puts a character in **My characters**, e.g. your alt on another WoW account (it must be in the guild; its cooldowns arrive by guild sync). `/profcd remove <name>` takes it off. Everyone sets up their own list. Use the first name and surname (`/profcd add Sy Second`); a first name alone (`/profcd add Sy`) covers every character with that first name.
-- `/profcd sync` asks the guild again, or says why it has to wait (in combat, inside an instance). `/profcd debug` prints every sync message sent and received.
+- `/profcd sync` asks the guild again, or says why it has to wait (in combat, not in a guild). `/profcd debug` prints every sync message sent and received.
 - `/profcd forget <name>` removes a character. Gossip from guildies won't bring it back.
 - A dropped talent (e.g. Dedicated Study) removes itself: when your spells change, and at login, any cooldown whose spell your character no longer knows is dropped here and for the guild. Recipes (Mooncloth, transmutes) and the Salt Shaker are not checked.
 - `/profcd clear <cooldown>` drops one cooldown by hand and tells the guild to drop it too.
