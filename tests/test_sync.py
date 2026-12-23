@@ -646,3 +646,41 @@ say(F, "D;Sy-Second;Mooncloth;5000", "Pal")
 assert cd(F, "Salt Shaker") is None and cd(F, "Salt Shaker", "Sy") == 1100000
 
 print("two-account checks: all passed")
+
+# --- transmutes that share one cooldown stay one line, whichever was cast --------------------
+ARC, LEG = "Transmute: Arcanite", "Transmute: Legionite"
+def cast(L, spell, left=169200):  # the game puts both on the same cooldown
+    L.execute('CD[17187] = { CLOCK, %d }; CD[1317279] = { CLOCK, %d }; fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", %d); runTimers(); fire("SPELL_UPDATE_COOLDOWN"); runTimers()' % (left, left, spell))
+def out(L): return [L.eval('outbox')[i][2] for i in range(1, len(L.eval('outbox')) + 1)]
+def row(L, name): return L.eval('ProfessionCDTrackerDB.chars.Al["%s"]' % name)
+S = client("Al", 'NAMES[1317279] = "Transmute: Legionite"')
+cast(S, 17187)
+assert row(S, ARC) and row(S, LEG) is None
+S.execute('NOW = NOW + 200000; CLOCK = CLOCK + 200000; outbox = {}')
+cast(S, 1317279)
+assert row(S, LEG) == 1000000 + 200000 + 169200 and row(S, ARC) is None
+assert "X;Al;Transmute: Arcanite" in out(S), out(S)  # the guild drops the old line too
+S.execute('outbox = {}; for i = 1, 5 do fire("SPELL_UPDATE_COOLDOWN"); runTimers() end')
+assert row(S, LEG) and row(S, ARC) is None and not any(m.startswith("X;") for m in out(S)), out(S)  # settled
+S.execute('NOW = NOW + 200000; CLOCK = CLOCK + 200000')
+cast(S, 17187)  # and back again
+assert row(S, ARC) == 1000000 + 400000 + 169200 and row(S, LEG) is None
+# a save that already holds both lines is tidied at login
+S = client("Al", 'NAMES[1317279] = "Transmute: Legionite"; CD = { [17187] = { 500, 100000 }, [1317279] = { 500, 100000 } }; ProfessionCDTrackerDB = { ids = { ["%s"] = 17187, ["%s"] = 1317279 }, chars = { Al = { ["%s"] = 5, ["%s"] = 5 } }, mine = { Al = true } }' % (ARC, LEG, ARC, LEG))
+assert (row(S, ARC) is None) != (row(S, LEG) is None)
+# transmutes with cooldowns of their own keep their own lines
+S = client("Al", 'NAMES[1317279] = "Transmute: Legionite"; CD = { [17187] = { 500, 100000 }, [1317279] = { 500, 50000 } }; ProfessionCDTrackerDB = { ids = { ["%s"] = 17187, ["%s"] = 1317279 } }' % (ARC, LEG))
+assert row(S, ARC) and row(S, LEG)
+# the game refuses the X (or a fight starts first): it goes out once it can
+S = client("Al", 'NAMES[1317279] = "Transmute: Legionite"')
+cast(S, 17187)
+S.execute('NOW = NOW + 200000; CLOCK = CLOCK + 200000; outbox = {}; real = C_ChatInfo.SendAddonMessage; C_ChatInfo.SendAddonMessage = function() return 3 end')
+cast(S, 1317279)
+S.execute('pump(5); C_ChatInfo.SendAddonMessage = real; pump()')
+assert out(S).count("X;Al;Transmute: Arcanite") == 1, out(S)
+# cooldowns read between the cast and its 0.5 s wait: the one cast still wins
+S = client("Al", 'NAMES[1317279] = "Transmute: Legionite"')
+cast(S, 17187)
+S.execute('NOW = NOW + 200000; CLOCK = CLOCK + 200000; CD[17187] = { CLOCK, 169200 }; CD[1317279] = { CLOCK, 169200 }; fire("SPELL_UPDATE_COOLDOWN"); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 1317279); runTimers(); fire("SPELL_UPDATE_COOLDOWN"); runTimers()')
+assert row(S, LEG) and row(S, ARC) is None
+print("shared transmute checks: all passed")

@@ -93,4 +93,16 @@ with tempfile.TemporaryDirectory() as wtf:
     except ImportError:
         pass
 
+# cleared on one account: the other's old copy stays gone, a newer use comes back, merging again changes nothing
+KEY = "Mag;Mooncloth"
+def acct(ready=None, gone=None):
+    return {"chars": {"Mag": {"Mooncloth": ready} if ready else {}}, "gone": {KEY: gone} if gone else {}, "mine": {"Mag": True}}
+for order in (1, -1):
+    got = m.merge([acct(gone=500000), acct(ready=500000)][::order])
+    assert got["chars"] == {"Mag": {}} and got["gone"] == {KEY: 500000}, got
+    assert m.merge([got, got]) == got
+    got = m.merge([acct(gone=500000), acct(ready=800000)][::order])
+    assert got["chars"] == {"Mag": {"Mooncloth": 800000}} and got["gone"] == {}, got
+assert m.merge([{"chars": {}}, {}])["gone"] == {}  # saves from before clears were remembered
+
 print("merge_accounts self-check: all passed")
