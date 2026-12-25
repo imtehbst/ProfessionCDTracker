@@ -19,6 +19,7 @@ Everyone in your guild with the addon shares what they know over hidden addon me
 - Newest wins. Because everyone passes everything on, you see a guildie's cooldowns even if they logged off hours ago, as long as someone who saw them is online.
 - Your **second account** works the same way. Put a character from it in the guild and its alts show up on your main.
 - Messages are only sent out of combat, one per second. Anything new waits until you're out. A message the game refuses is tried again.
+- The "ready" pop-up and its sound wait until you're out of combat.
 - It stays light on the game: cooldowns aren't reread in combat, the send timer only runs while something is waiting, and a closed window isn't redrawn. A long guild list scrolls.
 
 ## Two WoW accounts on one PC

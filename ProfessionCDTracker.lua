@@ -343,8 +343,10 @@ local function Popup(lines, icon)
   PlaySound((SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959)
 end
 
+local popAfterCombat -- a cooldown came up (or may have) mid-fight: the popup waits until it ends
 local function CheckReady()
   if not db or db.noPopup then return end
+  if InCombatLockdown() then popAfterCombat = true return end
   local now, lines, icon = time(), {}, nil
   for _, char in ipairs(Sorted(db.chars)) do
     if IsMine(char) then
@@ -774,6 +776,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
       end)
     end
   elseif event == "PLAYER_REGEN_ENABLED" then
+    if popAfterCombat then popAfterCombat = nil; CheckReady() end
     if checkAfterCombat and db then checkAfterCombat = nil; CheckSoon() end
     if helloAfterCombat and not Blocked() then helloAfterCombat = nil; Send("H") end
   elseif db then
