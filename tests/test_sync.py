@@ -683,4 +683,19 @@ S = client("Al", 'NAMES[1317279] = "Transmute: Legionite"')
 cast(S, 17187)
 S.execute('NOW = NOW + 200000; CLOCK = CLOCK + 200000; CD[17187] = { CLOCK, 169200 }; CD[1317279] = { CLOCK, 169200 }; fire("SPELL_UPDATE_COOLDOWN"); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 1317279); runTimers(); fire("SPELL_UPDATE_COOLDOWN"); runTimers()')
 assert row(S, LEG) and row(S, ARC) is None
+# --- your own alt's cooldown cleared in combat: the guild still hears about it after the fight
+Z = client("Main", 'ProfessionCDTrackerDB = { chars = { ["Alt-Two"] = { ["Dedicated Study"] = NOW - 50 } }, mine = { ["Alt-Two"] = true } }')
+Z.execute('fighting = true; InCombatLockdown = function() return fighting end; SlashCmdList.PROFCD("clear Alt Two Dedicated Study")')
+assert len(Z.eval("outbox")) == 0
+Z.execute("fighting = false; pump()")
+assert "X;Alt-Two;Dedicated Study" in [m[2] for m in Z.eval("outbox").values()]
+# a guildie's old copy arriving before that X goes out doesn't cancel it
+Z = client("Main", 'ProfessionCDTrackerDB = { chars = { ["Alt-Two"] = { ["Dedicated Study"] = NOW - 50 } }, mine = { ["Alt-Two"] = true } }')
+Z.execute('fighting = true; InCombatLockdown = function() return fighting end; SlashCmdList.PROFCD("clear Alt Two Dedicated Study")')
+Z.execute('fire("CHAT_MSG_ADDON", "ProfCD", "D;Alt-Two;Dedicated Study;-50", "GUILD", "Guildie"); fighting = false; pump()')
+assert "X;Alt-Two;Dedicated Study" in [m[2] for m in Z.eval("outbox").values()]
+# forgetting a name nobody has says so
+Z.execute('printed = {}; SlashCmdList.PROFCD("forget Nobody")')
+assert "no saved character" in Z.eval("printed[1]")
+
 print("shared transmute checks: all passed")

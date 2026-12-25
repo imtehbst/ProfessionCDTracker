@@ -438,7 +438,7 @@ Pump = function()
   queued[key] = nil
   local char, name = key:match("^(.-);(.+)$")
   local ready = db.chars[char] and db.chars[char][name]
-  local msg = ready and "D;" .. key .. ";" .. (ready - time()) or char == me and db.gone[key] and "X;" .. key
+  local msg = ready and "D;" .. key .. ";" .. (ready - time()) or db.mine[char] and db.gone[key] and "X;" .. key
   if msg and not Send(msg) then Queue(char, name) end -- refused: retry later
 end
 
@@ -511,7 +511,10 @@ local function Receive(text, sender)
   local slack = mine and 3600 or 60
   -- cleared (X or a hand clear): only a newer use brings it back, not someone's old copy
   local gone = db.gone[key]
-  if gone and ready <= gone + slack and not (mine and Bare(sender) == char) then Unqueue(key) return end
+  if gone and ready <= gone + slack and not (mine and Bare(sender) == char) then
+    if not mine then Unqueue(key) end -- our own X may still be waiting to go out
+    return
+  end
   -- ours, READY and nothing saved here: most likely an old copy of something we cleared
   local have = db.chars[char] and db.chars[char][name]
   if mine and not have and left <= 0 then return end
@@ -915,6 +918,7 @@ SlashCmdList.PROFCD = function(msg)
     end
     Refresh()
   elseif cmd == "forget" and key then
+    local hit
     for char in pairs(db.chars) do
       if char:lower() == key:lower() then
         db.chars[char] = nil
@@ -922,8 +926,10 @@ SlashCmdList.PROFCD = function(msg)
         db.linked[char] = nil
         db.ignore[char] = true -- so guildies passing it on don't bring it back
         print("|cffd0a0ffProfCD:|r forgot " .. char)
+        hit = true
       end
     end
+    if not hit then print("|cffd0a0ffProfCD:|r no saved character called " .. Display(key) .. " (use the first name and surname)") end
     Refresh()
   elseif cmd == "clear" and arg ~= "" then
     -- "/profcd clear Mag Mag Dedicated Study": someone else's cooldown, here only (their own
@@ -944,7 +950,8 @@ SlashCmdList.PROFCD = function(msg)
       db.gone[key] = math.max(db.chars[who][hit], time())
       db.chars[who][hit] = nil
       Unqueue(key)
-      if db.mine[who] then Send("X;" .. key) end -- this account's own alt: the guild can drop it too
+      -- this account's own alt: the guild can drop it too (Pump repeats the X if it can't go now)
+      if db.mine[who] and (Blocked() or not Send("X;" .. key)) then Queue(who, hit) end
       Refresh()
       print("|cffd0a0ffProfCD:|r cleared " .. Label(hit) .. " from " .. Display(who) .. "; it shows again when they next use it")
       return
