@@ -360,6 +360,14 @@ assert R.eval(pop + '.shown') is False and R.eval('sounds') == 1  # not again fo
 R.execute('NOW = NOW + 120'); tick(R)  # Salt Shaker comes up
 assert R.eval(pop + '.shown') is True and R.eval('sounds') == 2
 assert "Salt Shaker" in R.eval('poptext()') and "Mooncloth" not in R.eval('poptext()'), R.eval('poptext()')
+# mid-fight it waits, and shows once when the fight ends
+R.execute(pop + '._OnClick(' + pop + '); fighting = true; InCombatLockdown = function() return fighting end')
+R.execute('ProfessionCDTrackerDB.chars.Me.Mooncloth = NOW + 30; NOW = NOW + 60'); tick(R); tick(R)
+assert R.eval(pop + '.shown') is False and R.eval('sounds') == 2
+R.execute('fighting = false; fire("PLAYER_REGEN_ENABLED")')
+assert R.eval(pop + '.shown') is True and R.eval('sounds') == 3 and "Mooncloth" in R.eval('poptext()')
+R.execute(pop + '._OnClick(' + pop + '); fire("PLAYER_REGEN_ENABLED")'); tick(R)
+assert R.eval(pop + '.shown') is False and R.eval('sounds') == 3
 # next login with the same save: already shown, no popup
 R2 = client("Me", 'ProfessionCDTrackerDB = { chars = { Me = { Mooncloth = 10 } }, mine = { Me = true }, alerted = { ["Me;Mooncloth"] = 10 } }')
 R2.execute('runTimers()')
