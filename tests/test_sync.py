@@ -504,6 +504,18 @@ press("Clear a cooldown..."); press("Another character..."); press("Mag Mag"); p
 ''')
 assert V.eval('ProfessionCDTrackerDB.chars["Mag-Mag"].Mooncloth') is None
 
+# the page says who loses it: only you for a guildie, the guild as well for your own alt (it does get told)
+for owner, want in (("", "here only"), ("mine = { [\"Mag-Mag\"] = true }, ", "tells the guild")):
+    V = client("Styles", 'ProfessionCDTrackerDB = { ' + owner + 'chars = { ["Mag-Mag"] = { Mooncloth = 1100000 } } }')
+    V.execute('''
+frames.ProfessionCDTrackerMenu.IsShown = function() return false end
+function press(label) for i = 1, 30 do local b = frames["ProfessionCDTrackerMenuButton" .. i]; if b and b.text == label and b.shown ~= false then b._OnClick(b); return true end end; error("no button " .. label) end
+frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "LeftButton")
+press("Clear a cooldown..."); press("Another character..."); press("Mag Mag")
+''')
+    said = [t.text for t in V.eval("fontstrings").values() if isinstance(t.text, str) and "Removes it" in t.text]
+    assert len(said) == 1 and want in said[0], (owner, said)
+
 print("1.34 checks: all passed")
 
 # --- 1.35: less work per cast and per sync message
@@ -579,6 +591,87 @@ L = client("Loner", 'InCombatLockdown = function() return true end; IsInGuild = 
 L.execute('runTimers(); InCombatLockdown = function() return false end; fire("PLAYER_REGEN_ENABLED")')
 assert L.execute(hellos) == 0
 
+# Each check below runs on its own, so on older code every broken one is named, not just the first.
+failed = []
+def check(fn):
+    try: fn()
+    except AssertionError as e: failed.append("%s %s" % (fn.__name__, e))
+
+# mode: what the game answers to a send. nil / true / 0 = sent, false / 3 / an error = refused
+GAME = """real = C_ChatInfo.SendAddonMessage; tries = 0; fighting = false; guilded = true
+C_ChatInfo.SendAddonMessage = function(p, text, c)
+  if text == "H" then tries = tries + 1 end
+  if mode == "error" then error("blocked") end
+  if mode == nil or mode == true or mode == 0 then real(p, text, c) end
+  return mode
+end
+InCombatLockdown = function() return fighting end; IsInGuild = function() return guilded end; """
+def game(mode, player="Refused", extra=""):
+    return client(player, GAME + "mode = " + mode + "; " + extra)
+def said(L, n, why=""): assert L.execute(hellos) == n, (why, "hellos", L.execute(hellos), "want", n)
+def rounds(L, n=1): L.execute("for _ = 1, %d do runTimers() end" % n)
+
+@check
+def refused_hello_is_said_again():
+    for no in ("3", "false", '"error"'):
+        for yes in ("nil", "true", "0"):
+            L = game(no); rounds(L, 2); said(L, 0, no)
+            L.execute("mode = " + yes); rounds(L, 4); said(L, 1, (no, yes))
+@check
+def refused_for_good_tries_once_a_round():  # one timer: one try per 30 s, however often it is asked for
+    L = game("3"); rounds(L)
+    L.execute('for i = 1, 5 do SlashCmdList.PROFCD("add New" .. i) end; tries = 0'); rounds(L, 20)
+    assert L.eval("tries") == 20, L.eval("tries")
+@check
+def refused_then_a_fight():
+    L = game("3"); rounds(L)
+    L.execute("fighting = true; mode = 0"); rounds(L, 3); said(L, 0, "in combat")
+    L.execute('fighting = false; fire("PLAYER_REGEN_ENABLED")'); said(L, 1, "after")
+    L.execute('fire("PLAYER_REGEN_ENABLED")'); rounds(L, 3); said(L, 1, "later")
+@check
+def retry_is_dropped_once_another_hello_went_out():
+    for other in ('SlashCmdList.PROFCD("add Sy")', 'SlashCmdList.PROFCD("sync")',
+                  'fighting = true; SlashCmdList.PROFCD("add Sy"); fighting = false; fire("PLAYER_REGEN_ENABLED")'):
+        L = game("3"); rounds(L)
+        L.execute("mode = 0; " + other); said(L, 1, other)
+        rounds(L, 3); said(L, 1, "twice: " + other)
+@check
+def guild_left_or_joined_while_waiting():
+    L = game("3"); rounds(L)
+    L.execute("guilded = false; mode = 0; tries = 0"); rounds(L, 3)
+    assert L.eval("tries") == 0, "tried without a guild"
+    L = game("3"); rounds(L)
+    L.execute("guilded = false; guilded = true; mode = 0"); rounds(L, 3); said(L, 1, "new guild")
+@check
+def add_in_combat_waits():
+    L = game("0"); rounds(L)
+    L.execute('outbox = {}; fighting = true; SlashCmdList.PROFCD("add Sy"); SlashCmdList.PROFCD("add Pal")'); said(L, 0)
+    L.execute('fighting = false; fire("PLAYER_REGEN_ENABLED")'); said(L, 1)
+
+# "I no longer have that talent": one that couldn't go out is said at the next old copy, then never again
+OLDCOPY = 'fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Dedicated Study;-100000", "GUILD", "Pal"); '
+def mag():
+    L = game("0", "Mag", 'ProfessionCDTrackerDB = { chars = {}, mine = { Mag = true } }; function IsPlayerSpell(id) return false end')
+    L.execute("runTimers(); pump(); outbox = {}")
+    return L
+@check
+def talent_reply_waits_out_combat():
+    L = mag(); L.execute("fighting = true; " + OLDCOPY); assert msgs(L) == [], msgs(L)
+    L.execute("fighting = false; " + OLDCOPY * 2); assert msgs(L) == ["X;Mag;Dedicated Study"], msgs(L)
+@check
+def refused_talent_reply_is_said_later():
+    L = mag(); L.execute("mode = 3; " + OLDCOPY + "mode = 0; " + OLDCOPY * 2)
+    assert msgs(L) == ["X;Mag;Dedicated Study"], msgs(L)
+@check
+def two_talents_dropped_in_one_fight():
+    L = game("0", "Mag", 'known = true; function IsPlayerSpell() return known end; ProfessionCDTrackerDB = { chars = { Mag = '
+        '{ ["Dedicated Study"] = 1050000, ["Other Study"] = 1050000 } }, ids = { ["Other Study"] = 1234 }, mine = { Mag = true } }')
+    L.execute('runTimers(); pump(); outbox = {}; known = false; fighting = true; fire("SPELLS_CHANGED"); fire("SPELLS_CHANGED"); runTimers(); pump()')
+    assert msgs(L) == [], msgs(L)
+    L.execute('fighting = false; fire("PLAYER_REGEN_ENABLED"); pump()')
+    assert sorted(msgs(L)) == ["X;Mag;Dedicated Study", "X;Mag;Other Study"], msgs(L)
+
+assert not failed, "\n".join([""] + failed)
 print("login hello checks: all passed")
 
 # --- after tools/merge_accounts.py both accounts' characters are "mine" on both: guild news about
