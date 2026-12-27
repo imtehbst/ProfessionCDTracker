@@ -428,6 +428,18 @@ local function Blocked()
   -- game refuses (result code) goes back in the queue
 end
 
+-- Ask the guild what it knows. In combat it waits for the end of the fight; one the game
+-- refuses (rate limit) is tried again, or this login would never hear about offline guildies.
+local helloAfterCombat, helloRetry
+local function Hello()
+  if Blocked() then
+    if InCombatLockdown() then helloAfterCombat = true end
+  elseif not Send("H") and not helloRetry then
+    helloRetry = true
+    C_Timer.After(30, function() helloRetry = nil; Hello() end)
+  end
+end
+
 -- One message a second keeps us under the game's addon-message rate limit.
 -- Forever may block addon messages in combat, so wait until it ends.
 Pump = function()
@@ -500,8 +512,8 @@ local function Receive(text, sender)
     -- this character doesn't know the talent (never for recipes: another PC may have the newer data).
     if not (db.chars[me] and db.chars[me][name]) and not told[key]
       and Dropped(name, db.ids[name] or TALENTS[name]) then
-      told[key] = true
-      Send("X;" .. char .. ";" .. name)
+      -- in combat, or refused: the next old copy that comes in gets the answer
+      if not Blocked() and Send("X;" .. char .. ";" .. name) then told[key] = true end
     end
     return
   end
@@ -674,7 +686,6 @@ f:RegisterEvent("PLAYER_REGEN_ENABLED")
 -- cooldown many times a second. Nothing tracked can be used in combat: wait until it ends,
 -- and out of combat read at most once every 2 seconds however many events come in.
 local checkPending, checkAfterCombat
-local helloAfterCombat -- the login hello came up in combat: say it when the fight ends
 local function CheckSoon()
   if InCombatLockdown() then checkAfterCombat = true return end
   if checkPending then return end
@@ -749,7 +760,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     C_Timer.NewTicker(600, function() QueueAll("mine") end)
     C_Timer.After(10, function() -- guild roster is ready by then
       QueueAll("mine")
-      if not Blocked() then Send("H") elseif InCombatLockdown() then helloAfterCombat = true end
+      Hello()
     end)
     local ready = {} -- login message: My characters only
     for _, char in ipairs(Sorted(db.chars)) do
@@ -778,7 +789,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   elseif event == "PLAYER_REGEN_ENABLED" then
     if popAfterCombat then popAfterCombat = nil; CheckReady() end
     if checkAfterCombat and db then checkAfterCombat = nil; CheckSoon() end
-    if helloAfterCombat and not Blocked() then helloAfterCombat = nil; Send("H") end
+    if helloAfterCombat and not Blocked() then helloAfterCombat = nil; Hello() end
   elseif db then
     CheckSoon()
   end
@@ -909,7 +920,7 @@ SlashCmdList.PROFCD = function(msg)
       if not key:find("-", 1, true) then
         print("|cffd0a0ffProfCD:|r (that covers every " .. key .. "; add the surname too, e.g. /profcd add " .. key .. " Second, if two share the name)")
       end
-      if not db.chars[key] and IsInGuild() then Send("H") end -- ask now instead of at next login
+      if not db.chars[key] and IsInGuild() then Hello() end -- ask now instead of at next login
     else
       -- "Sy" alone removes every Sy link; "Sy Second" only that one
       for link in pairs(db.linked) do
@@ -1150,7 +1161,7 @@ ShowMain = function()
         NamePage("Clear whose cooldown?", names, Display, function(c)
           NamePage("Clear a cooldown", Sorted(db.chars[c]), function(n) return "Clear " .. Label(n) end,
             function(n) Run("clear " .. Display(c) .. " " .. n) end, Display(c) .. " has no cooldowns saved",
-            "Removes it here only. It shows again\nwhen " .. Display(c) .. " next uses it.")
+            (db.mine[c] and "Removes it here and tells the guild. It shows again\nwhen " or "Removes it here only. It shows again\nwhen ") .. Display(c) .. " next uses it.")
         end, "No other characters saved")
       end }
       ShowPage("Clear a cooldown", items,

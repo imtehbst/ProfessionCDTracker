@@ -504,6 +504,18 @@ press("Clear a cooldown..."); press("Another character..."); press("Mag Mag"); p
 ''')
 assert V.eval('ProfessionCDTrackerDB.chars["Mag-Mag"].Mooncloth') is None
 
+# the page says who loses it: only you for a guildie, the guild as well for your own alt (it does get told)
+for owner, want in (("", "here only"), ("mine = { [\"Mag-Mag\"] = true }, ", "tells the guild")):
+    V = client("Styles", 'ProfessionCDTrackerDB = { ' + owner + 'chars = { ["Mag-Mag"] = { Mooncloth = 1100000 } } }')
+    V.execute('''
+frames.ProfessionCDTrackerMenu.IsShown = function() return false end
+function press(label) for i = 1, 30 do local b = frames["ProfessionCDTrackerMenuButton" .. i]; if b and b.text == label and b.shown ~= false then b._OnClick(b); return true end end; error("no button " .. label) end
+frames.ProfessionCDTrackerMinimapButton._OnClick(frames.ProfessionCDTrackerMinimapButton, "LeftButton")
+press("Clear a cooldown..."); press("Another character..."); press("Mag Mag")
+''')
+    said = [t.text for t in V.eval("fontstrings").values() if isinstance(t.text, str) and "Removes it" in t.text]
+    assert len(said) == 1 and want in said[0], (owner, said)
+
 print("1.34 checks: all passed")
 
 # --- 1.35: less work per cast and per sync message
@@ -578,6 +590,27 @@ assert L.execute(hellos) == 1
 L = client("Loner", 'InCombatLockdown = function() return true end; IsInGuild = function() return false end')
 L.execute('runTimers(); InCombatLockdown = function() return false end; fire("PLAYER_REGEN_ENABLED")')
 assert L.execute(hellos) == 0
+
+# the game refuses the login hello (rate limit): it is said again until it goes out, then no more
+L = client("Refused", 'refuse = true; real = C_ChatInfo.SendAddonMessage; C_ChatInfo.SendAddonMessage = function(...) if refuse then return 3 end return real(...) end')
+L.execute('runTimers(); runTimers()')
+assert L.execute(hellos) == 0
+L.execute('refuse = false; for _ = 1, 4 do runTimers() end')
+assert L.execute(hellos) == 1, L.execute(hellos)
+# adding a character mid-fight asks the guild after the fight, not during it
+L.execute('outbox = {}; fighting = true; InCombatLockdown = function() return fighting end; SlashCmdList.PROFCD("add Sy")')
+assert L.execute(hellos) == 0
+L.execute('fighting = false; fire("PLAYER_REGEN_ENABLED")')
+assert L.execute(hellos) == 1
+# "I no longer have that talent": not sent in combat, and one that couldn't go out is said at the next old copy
+L = client("Mag", 'ProfessionCDTrackerDB = { chars = {}, mine = { Mag = true } }; function IsPlayerSpell(id) return false end')
+L.execute('runTimers(); pump(); outbox = {}; fighting = true; InCombatLockdown = function() return fighting end')
+OLDCOPY = 'fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Dedicated Study;-100000", "GUILD", "Pal")'
+L.execute(OLDCOPY)
+assert msgs(L) == [], msgs(L)
+L.execute('fighting = false; real = C_ChatInfo.SendAddonMessage; C_ChatInfo.SendAddonMessage = function() return 3 end; ' + OLDCOPY)
+L.execute('C_ChatInfo.SendAddonMessage = real; ' + OLDCOPY + '; ' + OLDCOPY)
+assert msgs(L) == ["X;Mag;Dedicated Study"], msgs(L)
 
 print("login hello checks: all passed")
 
