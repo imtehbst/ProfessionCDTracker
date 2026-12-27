@@ -591,27 +591,87 @@ L = client("Loner", 'InCombatLockdown = function() return true end; IsInGuild = 
 L.execute('runTimers(); InCombatLockdown = function() return false end; fire("PLAYER_REGEN_ENABLED")')
 assert L.execute(hellos) == 0
 
-# the game refuses the login hello (rate limit): it is said again until it goes out, then no more
-L = client("Refused", 'refuse = true; real = C_ChatInfo.SendAddonMessage; C_ChatInfo.SendAddonMessage = function(...) if refuse then return 3 end return real(...) end')
-L.execute('runTimers(); runTimers()')
-assert L.execute(hellos) == 0
-L.execute('refuse = false; for _ = 1, 4 do runTimers() end')
-assert L.execute(hellos) == 1, L.execute(hellos)
-# adding a character mid-fight asks the guild after the fight, not during it
-L.execute('outbox = {}; fighting = true; InCombatLockdown = function() return fighting end; SlashCmdList.PROFCD("add Sy")')
-assert L.execute(hellos) == 0
-L.execute('fighting = false; fire("PLAYER_REGEN_ENABLED")')
-assert L.execute(hellos) == 1
-# "I no longer have that talent": not sent in combat, and one that couldn't go out is said at the next old copy
-L = client("Mag", 'ProfessionCDTrackerDB = { chars = {}, mine = { Mag = true } }; function IsPlayerSpell(id) return false end')
-L.execute('runTimers(); pump(); outbox = {}; fighting = true; InCombatLockdown = function() return fighting end')
-OLDCOPY = 'fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Dedicated Study;-100000", "GUILD", "Pal")'
-L.execute(OLDCOPY)
-assert msgs(L) == [], msgs(L)
-L.execute('fighting = false; real = C_ChatInfo.SendAddonMessage; C_ChatInfo.SendAddonMessage = function() return 3 end; ' + OLDCOPY)
-L.execute('C_ChatInfo.SendAddonMessage = real; ' + OLDCOPY + '; ' + OLDCOPY)
-assert msgs(L) == ["X;Mag;Dedicated Study"], msgs(L)
+# Each check below runs on its own, so on older code every broken one is named, not just the first.
+failed = []
+def check(fn):
+    try: fn()
+    except AssertionError as e: failed.append("%s %s" % (fn.__name__, e))
 
+# mode: what the game answers to a send. nil / true / 0 = sent, false / 3 / an error = refused
+GAME = """real = C_ChatInfo.SendAddonMessage; tries = 0; fighting = false; guilded = true
+C_ChatInfo.SendAddonMessage = function(p, text, c)
+  if text == "H" then tries = tries + 1 end
+  if mode == "error" then error("blocked") end
+  if mode == nil or mode == true or mode == 0 then real(p, text, c) end
+  return mode
+end
+InCombatLockdown = function() return fighting end; IsInGuild = function() return guilded end; """
+def game(mode, player="Refused", extra=""):
+    return client(player, GAME + "mode = " + mode + "; " + extra)
+def said(L, n, why=""): assert L.execute(hellos) == n, (why, "hellos", L.execute(hellos), "want", n)
+def rounds(L, n=1): L.execute("for _ = 1, %d do runTimers() end" % n)
+
+@check
+def refused_hello_is_said_again():
+    for no in ("3", "false", '"error"'):
+        for yes in ("nil", "true", "0"):
+            L = game(no); rounds(L, 2); said(L, 0, no)
+            L.execute("mode = " + yes); rounds(L, 4); said(L, 1, (no, yes))
+@check
+def refused_for_good_tries_once_a_round():  # one timer: one try per 30 s, however often it is asked for
+    L = game("3"); rounds(L)
+    L.execute('for i = 1, 5 do SlashCmdList.PROFCD("add New" .. i) end; tries = 0'); rounds(L, 20)
+    assert L.eval("tries") == 20, L.eval("tries")
+@check
+def refused_then_a_fight():
+    L = game("3"); rounds(L)
+    L.execute("fighting = true; mode = 0"); rounds(L, 3); said(L, 0, "in combat")
+    L.execute('fighting = false; fire("PLAYER_REGEN_ENABLED")'); said(L, 1, "after")
+    L.execute('fire("PLAYER_REGEN_ENABLED")'); rounds(L, 3); said(L, 1, "later")
+@check
+def retry_is_dropped_once_another_hello_went_out():
+    for other in ('SlashCmdList.PROFCD("add Sy")', 'SlashCmdList.PROFCD("sync")',
+                  'fighting = true; SlashCmdList.PROFCD("add Sy"); fighting = false; fire("PLAYER_REGEN_ENABLED")'):
+        L = game("3"); rounds(L)
+        L.execute("mode = 0; " + other); said(L, 1, other)
+        rounds(L, 3); said(L, 1, "twice: " + other)
+@check
+def guild_left_or_joined_while_waiting():
+    L = game("3"); rounds(L)
+    L.execute("guilded = false; mode = 0; tries = 0"); rounds(L, 3)
+    assert L.eval("tries") == 0, "tried without a guild"
+    L = game("3"); rounds(L)
+    L.execute("guilded = false; guilded = true; mode = 0"); rounds(L, 3); said(L, 1, "new guild")
+@check
+def add_in_combat_waits():
+    L = game("0"); rounds(L)
+    L.execute('outbox = {}; fighting = true; SlashCmdList.PROFCD("add Sy"); SlashCmdList.PROFCD("add Pal")'); said(L, 0)
+    L.execute('fighting = false; fire("PLAYER_REGEN_ENABLED")'); said(L, 1)
+
+# "I no longer have that talent": one that couldn't go out is said at the next old copy, then never again
+OLDCOPY = 'fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Dedicated Study;-100000", "GUILD", "Pal"); '
+def mag():
+    L = game("0", "Mag", 'ProfessionCDTrackerDB = { chars = {}, mine = { Mag = true } }; function IsPlayerSpell(id) return false end')
+    L.execute("runTimers(); pump(); outbox = {}")
+    return L
+@check
+def talent_reply_waits_out_combat():
+    L = mag(); L.execute("fighting = true; " + OLDCOPY); assert msgs(L) == [], msgs(L)
+    L.execute("fighting = false; " + OLDCOPY * 2); assert msgs(L) == ["X;Mag;Dedicated Study"], msgs(L)
+@check
+def refused_talent_reply_is_said_later():
+    L = mag(); L.execute("mode = 3; " + OLDCOPY + "mode = 0; " + OLDCOPY * 2)
+    assert msgs(L) == ["X;Mag;Dedicated Study"], msgs(L)
+@check
+def two_talents_dropped_in_one_fight():
+    L = game("0", "Mag", 'known = true; function IsPlayerSpell() return known end; ProfessionCDTrackerDB = { chars = { Mag = '
+        '{ ["Dedicated Study"] = 1050000, ["Other Study"] = 1050000 } }, ids = { ["Other Study"] = 1234 }, mine = { Mag = true } }')
+    L.execute('runTimers(); pump(); outbox = {}; known = false; fighting = true; fire("SPELLS_CHANGED"); fire("SPELLS_CHANGED"); runTimers(); pump()')
+    assert msgs(L) == [], msgs(L)
+    L.execute('fighting = false; fire("PLAYER_REGEN_ENABLED"); pump()')
+    assert sorted(msgs(L)) == ["X;Mag;Dedicated Study", "X;Mag;Other Study"], msgs(L)
+
+assert not failed, "\n".join([""] + failed)
 print("login hello checks: all passed")
 
 # --- after tools/merge_accounts.py both accounts' characters are "mine" on both: guild news about

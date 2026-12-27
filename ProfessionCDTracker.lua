@@ -430,13 +430,18 @@ end
 
 -- Ask the guild what it knows. In combat it waits for the end of the fight; one the game
 -- refuses (rate limit) is tried again, or this login would never hear about offline guildies.
-local helloAfterCombat, helloRetry
+-- helloOwed: refused and not said since. Another hello may get out before the retry comes up
+-- (after a fight, /profcd add or sync); saying it twice would make the whole guild answer twice.
+local helloAfterCombat, helloOwed, helloTimer
 local function Hello()
+  helloOwed = nil
   if Blocked() then
     if InCombatLockdown() then helloAfterCombat = true end
-  elseif not Send("H") and not helloRetry then
-    helloRetry = true
-    C_Timer.After(30, function() helloRetry = nil; Hello() end)
+  elseif not Send("H") then
+    helloOwed = true
+    if helloTimer then return end
+    helloTimer = true
+    C_Timer.After(30, function() helloTimer = nil; if helloOwed then Hello() end end)
   end
 end
 
@@ -983,7 +988,9 @@ SlashCmdList.PROFCD = function(msg)
     QueueAll("mine")
     local why = Blocked()
     if why then print("|cffd0a0ffProfCD:|r " .. #queue .. " cooldowns waiting: " .. why) return end
-    if Send("H") then print("|cffd0a0ffProfCD:|r asked the guild and sending " .. #queue .. " cooldowns")
+    if Send("H") then
+      helloOwed = nil
+      print("|cffd0a0ffProfCD:|r asked the guild and sending " .. #queue .. " cooldowns")
     else print("|cffd0a0ffProfCD:|r the game refused the message (/profcd debug shows the code)") end
   elseif cmd == "debug" then
     db.debug = not db.debug or nil
