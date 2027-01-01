@@ -806,6 +806,17 @@ print("shared transmute checks: all passed")
 E = client("Me", 'ProfessionCDTrackerDB = { chars = { ["Zed-One"] = { Mooncloth = NOW + 5000 } } }')
 E.execute('fire("CHAT_MSG_ADDON", "ProfCD", "H", "GUILD", "Me-WildGrowth"); outbox = {}; runTimers(); pump()')
 assert not any("Zed-One" in m for m in out(E)), out(E)
+# five hellos close together, answered one after the other: each offline guildie's row still goes out once, as our own echo marks it said
+E = client("Me", 'ProfessionCDTrackerDB = { chars = { ["Zed-One"] = { Mooncloth = NOW + 5000 }, ["Zed-Two"] = { Mooncloth = NOW + 5000 } } }')
+E.execute("""runTimers(); pump(); outbox, timers, sent = {}, {}, 0
+for _ = 1, 5 do fire("CHAT_MSG_ADDON", "ProfCD", "H", "GUILD", "New-WildGrowth") end
+local wait = timers; timers = {}
+for _, fn in ipairs(wait) do
+  fn(); pump()
+  local said = outbox; outbox = {}
+  for _, m in ipairs(said) do sent = sent + 1; fire("CHAT_MSG_ADDON", m[1], m[2], m[3], "Me-WildGrowth") end
+end""")
+assert E.eval("sent") == 2, E.eval("sent")
 # a client without the old IsPlayerSpell still has an answer from the newer functions
 E = client("Mag", 'C_SpellBook = { IsSpellKnown = function() return false end }; ProfessionCDTrackerDB = { chars = { Mag = { ["Dedicated Study"] = NOW - 5 } }, mine = { Mag = true } }')
 E.execute("runTimers()")

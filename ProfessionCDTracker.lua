@@ -488,7 +488,11 @@ local function FromMine(sender) return db.mine[Bare(sender) or ""] == true end
 
 local function Receive(text, sender)
   if Debugging() then Debug("got " .. text .. " from " .. tostring(sender)) end
-  if Bare(sender) == me then return end -- the guild channel plays our own messages back to us
+  if Bare(sender) == me then -- the guild channel plays our own messages back to us: only note what has been said
+    local key = text:match("^D;([^;]+;[^;]+);%-?%d+$")
+    if key then heardN = heardN + 1; heard[key] = heardN end
+    return
+  end
   -- longer than any real name + cooldown: passed on it could go over the 255 the game takes, and be retried forever
   if #text > 200 then return end
   -- names and cooldowns never hold "|": a message that does would put colour codes or links in our list
