@@ -98,6 +98,7 @@ def wow_running():
 def merge(dbs):
     """dbs: list of saved tables (one per account). Returns the merged shared parts."""
     chars, mine, ignore, ids, gone = {}, set(), set(), {}, {}
+    hand = set()  # cleared by hand on any account: the addon then ignores even the owner's old message
     for db in dbs:
         for char, cds in (db.get("chars") or {}).items():
             into = chars.setdefault(char, {})
@@ -108,6 +109,8 @@ def merge(dbs):
         ids.update(db.get("ids") or {})
         for key, t in (db.get("gone") or {}).items():
             gone[key] = max(gone.get(key, 0), t)
+            if (db.get("goneByX") or {}).get(key) != t:
+                hand.add(key)
     # Cleared on one account: the other's old copy must not bring it back, only a newer use
     # (an hour or more later, the same slack the addon uses for your own characters).
     # shortcut: a cooldown cleared by hand while it still ran goes too; that character's next login reads it again.
@@ -124,7 +127,8 @@ def merge(dbs):
     ignore -= mine
     for c in ignore:
         chars.pop(c, None)
-    return {"chars": chars, "mine": {c: True for c in mine}, "ignore": {c: True for c in ignore}, "ids": ids, "gone": gone}
+    return {"chars": chars, "mine": {c: True for c in mine}, "ignore": {c: True for c in ignore}, "ids": ids, "gone": gone,
+            "goneByX": {k: t for k, t in gone.items() if k not in hand}}
 
 
 def run(wtf, check_wow=True, log=print):

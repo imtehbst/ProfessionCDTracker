@@ -442,7 +442,7 @@ end
 -- (after a fight, /profcd add or sync); saying it twice would make the whole guild answer twice.
 local helloAfterCombat, helloOwed, helloTimer
 local function Hello()
-  helloOwed = nil
+  helloOwed, helloAfterCombat = nil, nil
   if Blocked() then
     if InCombatLockdown() then helloAfterCombat = true end
   elseif not Send("H") then
@@ -513,7 +513,9 @@ local function Receive(text, sender)
     if db.mine[gone] and (gone == me or not FromMine(sender)) then return end
     if db.chars[gone] and db.chars[gone][goneName] then
       -- remember it: a guildie who was offline for the X would otherwise pass the old copy back
-      db.gone[gone .. ";" .. goneName] = math.max(db.chars[gone][goneName], time())
+      local key = gone .. ";" .. goneName
+      db.gone[key] = math.max(db.chars[gone][goneName], time())
+      db.goneByX[key] = db.gone[key] -- cleared by a message, not by this player's hand
       db.chars[gone][goneName] = nil
       Unqueue(gone .. ";" .. goneName)
       Refresh()
@@ -542,16 +544,17 @@ local function Receive(text, sender)
   -- Our other characters may be played on another account, so a new use is news. That ends
   -- hours after the last one; a smaller step is a guildie's clock being off.
   local slack = mine and 3600 or 60
-  -- cleared (X or a hand clear): only a newer use brings it back, not someone's old copy
+  -- cleared (X or a hand clear): only a newer use brings it back, not someone's old copy. The owner's own
+  -- word beats an X, as any guildie can send a false one, but not a clear this player made by hand.
   local gone = db.gone[key]
-  if gone and ready <= gone + slack and not (mine and Bare(sender) == char) then
+  if gone and ready <= gone + slack and not (Bare(sender) == char and (mine or db.goneByX[key] == gone)) then
     if not mine then Unqueue(key) end -- our own X may still be waiting to go out
     return
   end
   -- ours, READY and nothing saved here: most likely an old copy of something we cleared
   local have = db.chars[char] and db.chars[char][name]
   if mine and not have and left <= 0 then return end
-  db.gone[key] = nil
+  db.gone[key], db.goneByX[key] = nil, nil
   -- versions before 1.18 sent first names only ("Sy"); fold that old copy into the full name
   -- shortcut: if a character really has no surname and shares the first name, its row merges in; key it apart if seen.
   local old = First(char)
@@ -729,9 +732,11 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     db.ids = db.ids or {}
     db.ignore = db.ignore or {}
     db.gone = db.gone or {}
+    db.goneByX = db.goneByX or {} -- "char;name" -> the same time as in db.gone when an X did it; anything else counts as by hand
     for key, t in pairs(db.gone) do -- older copies are refused anyway; further ahead than any cooldown = the PC's clock was wrong
       if t < time() - MAX_AGE or t > time() + MAX_LEFT then db.gone[key] = nil end
     end
+    for key, t in pairs(db.goneByX) do if db.gone[key] ~= t then db.goneByX[key] = nil end end
     db.ids.Mooncloth = MOONCLOTH
     db.mine = db.mine or {}
     db.linked = db.linked or {}
@@ -777,15 +782,31 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
       if t > time() + 3600 then db.alerted[key] = nil end
     end
     PlacePopup()
-    C_Timer.NewTicker(30, function() Refresh(); CheckReady() end) -- Refresh skips what's hidden
+    -- joined a guild since login: share ours and ask for theirs now. The guild state can flicker
+    -- (loading screens), so not again within 5 minutes of the last time we asked.
+    local inGuild, askedAt
+    local misses = 0 -- checks in a row that said "no guild": one alone is a flicker
+    local function AskGuild()
+      askedAt = GetTime()
+      QueueAll("mine")
+      Hello()
+    end
+    C_Timer.NewTicker(30, function()
+      Refresh(); CheckReady() -- Refresh skips what's hidden
+      if inGuild == nil then return end -- the login check below hasn't run yet
+      local now = IsInGuild() and true or false
+      if now and not inGuild and not (askedAt and GetTime() - askedAt < 300) then AskGuild() end
+      misses = now and 0 or misses + 1
+      if now then inGuild = true elseif misses >= 2 then inGuild = false end
+    end)
     C_Timer.After(5, CheckReady) -- one that came up while logged off pops once the UI is up
     C_Timer.After(15, DropUnknown) -- a talent dropped while this addon was old / off
     -- each update goes out once; a dropped send (throttle, other client on a loading screen)
     -- left the hunter showing Sy's Dedicated Study READY for hours. Repeat ours every 10 min.
     C_Timer.NewTicker(600, function() QueueAll("mine") end)
     C_Timer.After(10, function() -- guild roster is ready by then
-      QueueAll("mine")
-      Hello()
+      inGuild = IsInGuild() and true or false
+      if inGuild then AskGuild() else QueueAll("mine") end
     end)
     local ready = {} -- login message: My characters only
     for _, char in ipairs(Sorted(db.chars)) do
@@ -988,7 +1009,7 @@ SlashCmdList.PROFCD = function(msg)
       end
       if not hit then print("|cffd0a0ffProfCD:|r " .. Display(who) .. " has no cooldown called " .. what) return end
       local key = who .. ";" .. hit
-      db.gone[key] = math.max(db.chars[who][hit], time())
+      db.gone[key], db.goneByX[key] = math.max(db.chars[who][hit], time()), nil
       db.chars[who][hit] = nil
       Unqueue(key)
       -- this account's own alt: the guild can drop it too (Pump repeats the X if it can't go now)
