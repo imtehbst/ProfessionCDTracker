@@ -34,7 +34,14 @@ local WRAP = 2 ^ 32 / 1000     -- WoW's ms timer wraps every ~49.7 days
 -- Forever characters have a first name and a surname (UnitName returns both, as RXP and
 -- Questie use), and two players can share a first name, so characters are keyed
 -- "First-Surname" ("Sy-Second"). A character with no surname is just "Sy".
-local function Cap(s) return s:sub(1, 1):upper() .. s:sub(2):lower() end
+-- upper/lower only know A-Z; accented Latin letters (UTF-8: byte 195, then capitals 32 below small ones) need a hand
+local function Shift(s, letters, by)
+  return (s:gsub("\195" .. letters, function(c) return "\195" .. string.char(c:byte(2) + by) end))
+end
+local function Cap(s)
+  s = s:sub(1, 1):upper() .. Shift(s:sub(2):lower(), "[\128-\150\152-\158]", 32)
+  return Shift(s:sub(1, 2), "[\160-\182\184-\190]", -32) .. s:sub(3)
+end
 -- What the user typed ("sy second", "Sy-Second", "Sy") as a key
 local function Key(text)
   local first, last = text:match("^%s*([^%s%-]+)[%s%-]*([^%s%-]*)")
@@ -367,8 +374,9 @@ end
 -- true / false when the game can say, nil when it can't (then nothing gets cleared)
 local function KnowsSpell(id)
   local answered
-  for _, fn in ipairs({ IsPlayerSpell, IsSpellKnown, C_SpellBook and C_SpellBook.IsSpellKnown }) do
-    local ok, v = pcall(fn, id)
+  local fns = { IsPlayerSpell, IsSpellKnown, C_SpellBook and C_SpellBook.IsSpellKnown }
+  for i = 1, 3 do -- not ipairs: it stops at the first one this client doesn't have
+    local ok, v = pcall(fns[i], id)
     if ok and v then return true end
     if ok and v ~= nil then answered = false end
   end
@@ -480,7 +488,9 @@ local function FromMine(sender) return db.mine[Bare(sender) or ""] == true end
 
 local function Receive(text, sender)
   if Debugging() then Debug("got " .. text .. " from " .. tostring(sender)) end
-  if sender == me then return end
+  if Bare(sender) == me then return end -- the guild channel plays our own messages back to us
+  -- longer than any real name + cooldown: passed on it could go over the 255 the game takes, and be retried forever
+  if #text > 200 then return end
   -- names and cooldowns never hold "|": a message that does would put colour codes or links in our list
   if text:find("|", 1, true) then return end
   if text == "H" then
@@ -715,7 +725,9 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     db.ids = db.ids or {}
     db.ignore = db.ignore or {}
     db.gone = db.gone or {}
-    for key, t in pairs(db.gone) do if t < time() - MAX_AGE then db.gone[key] = nil end end -- older copies are refused anyway
+    for key, t in pairs(db.gone) do -- older copies are refused anyway; further ahead than any cooldown = the PC's clock was wrong
+      if t < time() - MAX_AGE or t > time() + MAX_LEFT then db.gone[key] = nil end
+    end
     db.ids.Mooncloth = MOONCLOTH
     db.mine = db.mine or {}
     db.linked = db.linked or {}
@@ -742,10 +754,11 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
       end
       if wasMe and t[firstName] ~= nil then Rekey(t, firstName, me) end
     end
-    for _, cds in pairs(db.chars) do -- drop long-stale entries so gossip doesn't grow forever
+    for char, cds in pairs(db.chars) do -- drop long-stale entries so gossip doesn't grow forever
       for name, ready in pairs(cds) do
         if ready < time() - MAX_AGE or ready > time() + MAX_LEFT then cds[name] = nil end -- 1.19 and older saved timer-wrap values (49d)
       end
+      if not next(cds) and not db.mine[char] then db.chars[char] = nil end
     end
     C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     db.hidden = nil -- 1.x always-on box setting; the window now starts closed
@@ -756,6 +769,9 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     Refresh()
     if not ok then print("|cffd0a0ffProfCD:|r couldn't read cooldowns: " .. tostring(err)) end
     db.alerted = db.alerted or {}
+    for key, t in pairs(db.alerted) do -- "already shown" from the future (wrong PC clock) would mute the popup until then
+      if t > time() + 3600 then db.alerted[key] = nil end
+    end
     PlacePopup()
     C_Timer.NewTicker(30, function() Refresh(); CheckReady() end) -- Refresh skips what's hidden
     C_Timer.After(5, CheckReady) -- one that came up while logged off pops once the UI is up
@@ -777,8 +793,10 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
     -- nothing tracked can be cast in combat, so skip every in-combat cast without a lookup
     if InCombatLockdown() then return end
-    -- spellID can be a secret value on Forever; pcall keeps it safe
+    -- spellID, and the name it gives, can be secret values on Forever: they error when compared, and must
+    -- not be saved. Nothing to go by then; CheckSoon reads the cooldown itself.
     local ok, name = pcall(SpellName, spellID)
+    if issecretvalue and (issecretvalue(spellID) or ok and issecretvalue(name)) then return end
     if not (ok and type(name) == "string" and Tracked(name)) then
       -- a known transmute whose name didn't come back as "Transmute: ..." still counts
       local okId, tname = pcall(TransmuteFor, spellID)
