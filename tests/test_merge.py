@@ -103,6 +103,13 @@ for order in (1, -1):
     assert m.merge([got, got]) == got
     got = m.merge([acct(gone=500000), acct(ready=800000)][::order])
     assert got["chars"] == {"Mag": {"Mooncloth": 800000}} and got["gone"] == {}, got
+# a clear the addon heard from the guild (goneByX) stays one on both, unless either account cleared the row by hand
+def heard(t): return dict(acct(gone=t), goneByX={KEY: t})
+for order in (1, -1):
+    assert m.merge([heard(500000), acct(ready=500000)][::order])["goneByX"] == {KEY: 500000}
+    for t in (400000, 500000, 600000):  # B's clear by hand: earlier, at the same time, later
+        got = m.merge([heard(500000), acct(gone=t)][::order])
+        assert got["goneByX"] == {} and got["gone"] == {KEY: max(t, 500000)}, got
 assert m.merge([{"chars": {}}, {}])["gone"] == {}  # saves from before clears were remembered
 
 print("merge_accounts self-check: all passed")

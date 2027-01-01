@@ -785,6 +785,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     -- joined a guild since login: share ours and ask for theirs now. The guild state can flicker
     -- (loading screens), so not again within 5 minutes of the last time we asked.
     local inGuild, askedAt
+    local misses = 0 -- checks in a row that said "no guild": one alone is a flicker
     local function AskGuild()
       askedAt = GetTime()
       QueueAll("mine")
@@ -795,7 +796,8 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
       if inGuild == nil then return end -- the login check below hasn't run yet
       local now = IsInGuild() and true or false
       if now and not inGuild and not (askedAt and GetTime() - askedAt < 300) then AskGuild() end
-      inGuild = now
+      misses = now and 0 or misses + 1
+      if now then inGuild = true elseif misses >= 2 then inGuild = false end
     end)
     C_Timer.After(5, CheckReady) -- one that came up while logged off pops once the UI is up
     C_Timer.After(15, DropUnknown) -- a talent dropped while this addon was old / off

@@ -868,6 +868,24 @@ for saved in ('', 'goneByX = { ["Zed-One;Mooncloth"] = 1004000 }'):
     assert E.eval('ProfessionCDTrackerDB.chars["Zed-One"]') is None, saved
 # a real new use still comes through after a clear by hand
 told(E, "D;Zed-One;Mooncloth;90000", "Pal-WildGrowth"); assert E.eval(ZED) == 1090000
+# the same after merge_accounts.py, on both accounts: a false X on one is undone by the owner, a clear by hand on either stays
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import merge_accounts
+def saved(L): return merge_accounts.parse("ProfessionCDTrackerDB = " + merge_accounts.dump(to_py(L.eval("ProfessionCDTrackerDB"))))
+def to_py(t): return {k: to_py(v) for k, v in t.items()} if lupa.lua_type(t) == "table" else t
+for by_hand in (False, True):
+    A1, B1 = client("Me"), client("Other")
+    for L in (A1, B1): told(L, "D;Zed-One;Mooncloth;5000", "Zed-One-WildGrowth")
+    told(A1, "X;Zed-One;Mooncloth", "Troll-WildGrowth")
+    if by_hand: B1.execute('SlashCmdList.PROFCD("clear Zed One Mooncloth")')
+    dbs = [saved(A1), saved(B1)]
+    both = merge_accounts.merge(dbs)
+    for name, db in zip(("Me", "Other"), dbs):
+        E = client(name, "ProfessionCDTrackerDB = " + merge_accounts.dump(dict(db, **both)))
+        assert E.eval('(ProfessionCDTrackerDB.chars["Zed-One"] or {}).Mooncloth') is None
+        told(E, "D;Zed-One;Mooncloth;5000", "Zed-One-WildGrowth")
+        assert E.eval('(ProfessionCDTrackerDB.chars["Zed-One"] or {}).Mooncloth') == (None if by_hand else 1005000), (by_hand, name)
 # joining a guild while logged in asks it once; a guild state that flickers doesn't ask again
 def secs30(L, member):
     L.execute("GUILDED = %s; CLOCK = CLOCK + 30; NOW = NOW + 30; for _, t in ipairs(tickers) do if t.s == 30 then t.fn() end end; pump()" % member)
@@ -887,6 +905,11 @@ E = client("Me", 'GUILDED = true; IsInGuild = function() return GUILDED end')
 E.execute("runTimers()")
 for member in ("true", "false", "true"): secs30(E, member)
 assert hellos(E) == 1, out(E)
+# one "not in a guild" reading every 6 minutes for an hour is a flicker, not leaving and joining
+E = client("Me", 'GUILDED = true; IsInGuild = function() return GUILDED end')
+E.execute("runTimers()")
+for i in range(120): secs30(E, "false" if i % 12 == 11 else "true")
+assert hellos(E) == 1, hellos(E)
 # joined in a fight: one hello, when it ends
 E = client("Me", 'GUILDED = false; IsInGuild = function() return GUILDED end; FIGHT = true; InCombatLockdown = function() return FIGHT end')
 E.execute("runTimers()"); secs30(E, "true"); assert out(E) == []
