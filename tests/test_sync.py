@@ -267,9 +267,9 @@ W = client("Mag", 'CD = { [18560] = { 500 - 1000 + 2^32/1000, 4 * 86400 } }')  #
 assert W.eval('ProfessionCDTrackerDB.chars["Mag"].Mooncloth') == 1000000 - 1000 + 4 * 86400
 # a guildie still on 1.19 sends the bad 49d value: ignored, and an old saved 49d entry is dropped at login
 G = client("Me", 'ProfessionCDTrackerDB = { chars = { Mag = { Mooncloth = 1000000 + 49 * 86400 } } }')
-assert G.eval('ProfessionCDTrackerDB.chars.Mag.Mooncloth') is None
+assert G.eval('(ProfessionCDTrackerDB.chars.Mag or {}).Mooncloth') is None
 G.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Mooncloth;%d" % (49 * 86400), "GUILD", "Mag")
-assert G.eval('ProfessionCDTrackerDB.chars.Mag.Mooncloth') is None
+assert G.eval('(ProfessionCDTrackerDB.chars.Mag or {}).Mooncloth') is None
 G.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;Mag;Mooncloth;%d" % (3 * 86400), "GUILD", "Mag")
 assert G.eval('ProfessionCDTrackerDB.chars.Mag.Mooncloth') == 1000000 + 3 * 86400
 
@@ -800,3 +800,52 @@ Z.execute('printed = {}; SlashCmdList.PROFCD("forget Nobody")')
 assert "no saved character" in Z.eval("printed[1]")
 
 print("shared transmute checks: all passed")
+
+# --- deep review, Jan 1, 2027 ---------------------------------------------------------------
+# the game plays our own hello back with "-Realm" on our name: it must not make us answer ourselves
+E = client("Me", 'ProfessionCDTrackerDB = { chars = { ["Zed-One"] = { Mooncloth = NOW + 5000 } } }')
+E.execute('fire("CHAT_MSG_ADDON", "ProfCD", "H", "GUILD", "Me-WildGrowth"); outbox = {}; runTimers(); pump()')
+assert not any("Zed-One" in m for m in out(E)), out(E)
+# five hellos close together, answered one after the other: each offline guildie's row still goes out once, as our own echo marks it said
+E = client("Me", 'ProfessionCDTrackerDB = { chars = { ["Zed-One"] = { Mooncloth = NOW + 5000 }, ["Zed-Two"] = { Mooncloth = NOW + 5000 } } }')
+E.execute("""runTimers(); pump(); outbox, timers, sent = {}, {}, 0
+for _ = 1, 5 do fire("CHAT_MSG_ADDON", "ProfCD", "H", "GUILD", "New-WildGrowth") end
+local wait = timers; timers = {}
+for _, fn in ipairs(wait) do
+  fn(); pump()
+  local said = outbox; outbox = {}
+  for _, m in ipairs(said) do sent = sent + 1; fire("CHAT_MSG_ADDON", m[1], m[2], m[3], "Me-WildGrowth") end
+end""")
+assert E.eval("sent") == 2, E.eval("sent")
+# a client without the old IsPlayerSpell still has an answer from the newer functions
+E = client("Mag", 'C_SpellBook = { IsSpellKnown = function() return false end }; ProfessionCDTrackerDB = { chars = { Mag = { ["Dedicated Study"] = NOW - 5 } }, mine = { Mag = true } }')
+E.execute("runTimers()")
+assert E.eval('ProfessionCDTrackerDB.chars.Mag["Dedicated Study"]') is None
+# a secret spell ID / name on a cast: no error, and the secret isn't saved
+E = client("Sec", 'issecretvalue = function(v) return v == "hidden" or v == 4242 end; '
+           'NAMES[4242] = "Transmute: Arcanite"; NAMES[17188] = "hidden"; local find = string.find; string.find = function(s, ...) if s == "hidden" then error("secret value") end return find(s, ...) end')
+E.execute('fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 17188); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 4242); runTimers()')
+assert E.eval('ProfessionCDTrackerDB.ids["Transmute: Arcanite"]') is None
+# saved data doesn't pile up: a guildie whose last cooldown is long past goes, your own characters stay
+E = client("Me", 'ProfessionCDTrackerDB = { chars = { ["Old-Guildie"] = { Mooncloth = 5 }, ["My-Alt"] = { Mooncloth = 5 }, ["Now-Guildie"] = { Mooncloth = NOW } }, mine = { ["My-Alt"] = true } }; NOW = NOW + 31 * 86400; '
+           'ProfessionCDTrackerDB.chars["Now-Guildie"].Mooncloth = NOW')
+assert E.eval('ProfessionCDTrackerDB.chars["Old-Guildie"]') is None
+assert E.eval('ProfessionCDTrackerDB.chars["My-Alt"]') is not None and E.eval('ProfessionCDTrackerDB.chars["Now-Guildie"].Mooncloth') is not None
+# the PC's clock was a year ahead once: neither "cleared" nor "popup already shown" sticks for that year
+E = client("Me", 'local y = NOW + 365 * 86400; ProfessionCDTrackerDB = { chars = { ["My-Alt"] = { Mooncloth = NOW - 60 } }, mine = { ["My-Alt"] = true }, gone = { ["Zed-One;Mooncloth"] = y }, alerted = { ["My-Alt;Mooncloth"] = y } }')
+E.execute('sounds = 0; runTimers(); fire("CHAT_MSG_ADDON", "ProfCD", "D;Zed-One;Mooncloth;5000", "GUILD", "Zed-One-WildGrowth")')
+assert E.eval("sounds") == 1 and E.eval('ProfessionCDTrackerDB.chars["Zed-One"].Mooncloth') == 1005000
+# a forged, overlong name isn't taken: passing it on would go over the 255 characters the game allows
+E = client("Me")
+E.execute('fire("CHAT_MSG_ADDON", "ProfCD", "D;" .. ("x"):rep(240) .. ";Mooncloth;5", "GUILD", "Zed-One"); ')
+assert E.eval("next(ProfessionCDTrackerDB.chars)") is None
+E.globals().fire("CHAT_MSG_ADDON", "ProfCD", "D;" + "\u00c9" * 12 + "-" + "\u00c9" * 12 + ";Transmute: Mithril to Truesilver;604800", "GUILD", "Zed-One")
+assert E.eval("next(ProfessionCDTrackerDB.chars)") is not None  # the longest real one fits
+# names with accents, typed in small letters, find the character
+for typed in ("\u00e9lan \u00f8rn", "\u00c9LAN-\u00d8RN", "\u00c9lan \u00d8rn"):
+    E = client("Me")
+    E.globals().SlashCmdList.PROFCD("add " + typed)
+    assert E.eval("(next(ProfessionCDTrackerDB.linked))") == "\u00c9lan-\u00d8rn", E.eval("(next(ProfessionCDTrackerDB.linked))")
+E = client("Me"); E.globals().SlashCmdList.PROFCD("add \u0416\u0443\u043a"); assert E.eval("(next(ProfessionCDTrackerDB.linked))") == "\u0416\u0443\u043a"
+
+print("deep review checks: all passed")

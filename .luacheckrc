@@ -9,6 +9,6 @@ read_globals = {
   "GetItemIcon", "GetRealmName", "GetNormalizedRealmName", "GetSpellCooldown", "GetSpellInfo",
   "GetSpellTexture", "GetTime", "InCombatLockdown", "InterfaceOptionsFrame_OpenToCategory",
   "InterfaceOptions_AddCategory", "IsInGuild", "IsInInstance", "IsPlayerSpell", "IsShiftKeyDown",
-  "IsSpellKnown", "Minimap", "PlaySound", "SOUNDKIT", "SendAddonMessage", "SetPortraitToTexture",
+  "IsSpellKnown", "issecretvalue", "Minimap", "PlaySound", "SOUNDKIT", "SendAddonMessage", "SetPortraitToTexture",
   "Settings", "UIParent", "UISpecialFrames", "UnitName", "time",
 }
